@@ -13,6 +13,18 @@ class Settings(BaseSettings):
     qdrant_collection_name: str = "functions"
     qdrant_timeout: int = 120
     embedding_model: str = "all-MiniLM-L6-v2"
+    sparse_embedding_model: str = "Qdrant/bm25"
+    hybrid_search_enabled: bool = True
+    hybrid_prefetch_multiplier: int = 3
+
+    # Function summaries for indexing (docstring | llm | auto)
+    summary_provider: str = "auto"
+    openrouter_api_key: str | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_app_name: str = "repo-intelligence"
+    llm_model: str = "deepseek/deepseek-chat"
+    llm_summary_batch_size: int = 8
+    llm_timeout: int = 120
 
 
 settings = Settings()

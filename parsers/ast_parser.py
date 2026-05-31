@@ -94,7 +94,7 @@ class _PythonASTVisitor(ast.NodeVisitor):
         }
 
 
-    def _function_entry(
+def _function_entry(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     *,
     class_name: str | None = None,

@@ -7,6 +7,10 @@ class HealthResponse(BaseModel):
 
 class IngestRequest(BaseModel):
     repo_path: str = Field(description="Absolute or relative path to the repository root")
+    force_reindex: bool = Field(
+        default=False,
+        description="Re-embed all files even when on-disk content hash is unchanged",
+    )
 
 
 class ScanResponse(BaseModel):
@@ -53,6 +57,10 @@ class SearchResponse(BaseModel):
 class IndexResponse(BaseModel):
     repo_path: str
     indexed_count: int
+    skipped_count: int = 0
+    deleted_count: int = 0
+    indexed_files: list[str] = Field(default_factory=list)
+    skipped_files: list[str] = Field(default_factory=list)
     functions: list[dict]
 
 

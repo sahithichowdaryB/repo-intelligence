@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -5,62 +6,136 @@ from models.entities import FunctionVectorRecord
 from services.embedding_service import EmbeddingService
 from services.python_parser import PythonParserService
 from services.qdrant_service import QdrantService
+from services.sparse_embedding_service import (
+    SparseEmbeddingService,
+    build_sparse_index_text,
+)
+from services.summary_service import (
+    SummaryService,
+    build_summary_input,
+    create_summary_service,
+)
 
 
-def build_function_summary(
-    function_name: str,
-    docstring: str | None,
-    *,
-    class_name: str | None = None,
-) -> str:
-    qualified_name = f"{class_name}.{function_name}" if class_name else function_name
-    description = (docstring or "").strip().split("\n")[0] or "Python function"
-    return f"{qualified_name}: {description}"
+def _compute_file_hash(file_path: str) -> str:
+    """Return the MD5 hex-digest of *file_path* contents."""
+    md5 = hashlib.md5()
+    with open(file_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            md5.update(chunk)
+    return md5.hexdigest()
 
 
 class IndexService:
-    """Parse a repository, embed function summaries, and store them in Qdrant."""
+    """Parse a repository, embed function summaries, and store them in Qdrant.
+
+    On subsequent calls for the same repository only files whose content has
+    changed (detected via MD5 hash) are re-embedded and re-upserted.  Functions
+    belonging to files that have been deleted are removed from the index.
+    """
 
     def __init__(
         self,
         parser: PythonParserService | None = None,
         embedding_service: EmbeddingService | None = None,
+        sparse_embedding_service: SparseEmbeddingService | None = None,
         qdrant_service: QdrantService | None = None,
+        summary_service: SummaryService | None = None,
     ) -> None:
         self._parser = parser or PythonParserService()
         self._embedding = embedding_service or EmbeddingService()
+        self._sparse = sparse_embedding_service or SparseEmbeddingService()
         self._qdrant = qdrant_service or QdrantService()
+        self._summary = summary_service or create_summary_service()
 
-    def index_repository(self, repo_path: Path | str) -> dict[str, Any]:
+    def index_repository(
+        self,
+        repo_path: Path | str,
+        *,
+        force_reindex: bool = False,
+    ) -> dict[str, Any]:
+        repo_path = Path(repo_path)
         parsed = self._parser.parse_repository(repo_path)
-        pending = self._collect_functions(parsed)
+        repo_path_str = parsed["repo_path"]
 
-        if not pending:
-            return {
-                "repo_path": parsed["repo_path"],
-                "indexed_count": 0,
-                "functions": [],
-            }
+        stored_hashes: dict[str, str] = self._qdrant.get_indexed_file_hashes(repo_path_str)
 
-        summaries = [item["summary"] for item in pending]
-        embeddings = self._embedding.embed_batch(summaries)
+        current_file_hashes: dict[str, str] = {}
+        for file_result in parsed["files"]:
+            fp = file_result["file"]
+            try:
+                current_file_hashes[fp] = _compute_file_hash(fp)
+            except OSError:
+                current_file_hashes[fp] = ""
 
-        records = [
-            FunctionVectorRecord(
-                id=item["id"],
-                function_name=item["function_name"],
-                summary=item["summary"],
-                embedding=embedding,
-                file_path=item["file_path"],
-            )
-            for item, embedding in zip(pending, embeddings, strict=True)
-        ]
+        current_files = set(current_file_hashes.keys())
+        stale_files = [fp for fp in stored_hashes if fp not in current_files]
+        if stale_files:
+            self._qdrant.delete_by_file_paths(stale_files)
 
-        indexed_count = self._qdrant.store_batch(records)
+        pending: list[dict[str, Any]] = []
+        skipped_count = 0
+        indexed_files: list[str] = []
+        skipped_files: list[str] = []
+
+        for file_result in parsed["files"]:
+            fp = file_result["file"]
+            current_hash = current_file_hashes[fp]
+            unchanged = stored_hashes.get(fp) == current_hash
+            if not force_reindex and unchanged:
+                skipped_count += len(file_result["functions"])
+                skipped_files.append(fp)
+                continue
+            indexed_files.append(fp)
+            for function in file_result["functions"]:
+                pending.append(
+                    self._pending_entry(fp, function, current_hash, repo_path_str)
+                )
+
+        indexed_count = 0
+        records: list[FunctionVectorRecord] = []
+
+        if pending:
+            summary_inputs = [
+                build_summary_input(item["file_path"], item["function"])
+                for item in pending
+            ]
+            summaries = self._summary.summarize(summary_inputs)
+            for item, summary in zip(pending, summaries, strict=True):
+                item["summary"] = summary
+
+            summaries_for_embed = [item["summary"] for item in pending]
+            embeddings = self._embedding.embed_batch(summaries_for_embed)
+            sparse_texts = [
+                build_sparse_index_text(item["function_name"], item["summary"])
+                for item in pending
+            ]
+            sparse_embeddings = self._sparse.embed_batch(sparse_texts)
+            records = [
+                FunctionVectorRecord(
+                    id=item["id"],
+                    function_name=item["function_name"],
+                    summary=item["summary"],
+                    embedding=embedding,
+                    sparse_indices=sparse.indices,
+                    sparse_values=sparse.values,
+                    file_path=item["file_path"],
+                    file_hash=item["file_hash"],
+                    repo_path=item["repo_path"],
+                )
+                for item, embedding, sparse in zip(
+                    pending, embeddings, sparse_embeddings, strict=True
+                )
+            ]
+            indexed_count = self._qdrant.store_batch(records)
 
         return {
-            "repo_path": parsed["repo_path"],
+            "repo_path": repo_path_str,
             "indexed_count": indexed_count,
+            "skipped_count": skipped_count,
+            "deleted_count": len(stale_files),
+            "indexed_files": indexed_files,
+            "skipped_files": skipped_files,
             "functions": [
                 {
                     "id": record.id,
@@ -72,35 +147,24 @@ class IndexService:
             ],
         }
 
-    def _collect_functions(self, parsed: dict[str, Any]) -> list[dict[str, str]]:
-        pending: list[dict[str, str]] = []
-
-        for file_result in parsed["files"]:
-            file_path = file_result["file"]
-            for function in file_result["functions"]:
-                pending.append(self._pending_entry(file_path, function))
-
-        return pending
-
     def _pending_entry(
         self,
         file_path: str,
         function: dict[str, Any],
-    ) -> dict[str, str]:
+        file_hash: str,
+        repo_path: str,
+    ) -> dict[str, Any]:
         class_name = function.get("class_name")
         function_name = (
             f"{class_name}.{function['name']}" if class_name else function["name"]
-        )
-        summary = build_function_summary(
-            function["name"],
-            function.get("docstring"),
-            class_name=class_name,
         )
         record_id = QdrantService.build_record_id(file_path, function_name)
 
         return {
             "id": record_id,
             "function_name": function_name,
-            "summary": summary,
+            "function": function,
             "file_path": file_path,
+            "file_hash": file_hash,
+            "repo_path": repo_path,
         }

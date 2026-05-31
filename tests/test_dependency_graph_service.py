@@ -34,7 +34,7 @@ def test_get_dependencies_for_login():
 
     assert deps["function"] == "login"
     assert any(target.endswith("::validate_jwt") for target in deps["calls"])
-    assert deps["imports"] == []
+    assert "jwt" in deps["imports"]
 
 
 def test_get_dependencies_not_found():

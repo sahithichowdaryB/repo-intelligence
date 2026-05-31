@@ -111,7 +111,10 @@ def index_repository(request: IngestRequest) -> IndexResponse:
     repo_path = _resolve_path(request.repo_path)
 
     try:
-        result = _get_index().index_repository(repo_path)
+        result = _get_index().index_repository(
+            repo_path,
+            force_reindex=request.force_reindex,
+        )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except NotADirectoryError as exc:

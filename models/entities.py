@@ -30,3 +30,7 @@ class FunctionVectorRecord(BaseModel):
     summary: str
     embedding: list[float]
     file_path: str
+    sparse_indices: list[int] = Field(default_factory=list)
+    sparse_values: list[float] = Field(default_factory=list)
+    file_hash: str | None = None
+    repo_path: str | None = None

@@ -1,15 +1,13 @@
+from backend.core.config import settings
 from embeddings import EmbeddingGenerator
-from config.settings import settings
+
 
 class EmbeddingService:
     """Turn a function summary string into an embedding vector."""
 
     def __init__(self, generator: EmbeddingGenerator | None = None) -> None:
-        self._generator = (
-            generator
-            or EmbeddingGenerator(
-                model_name=settings.EMBEDDING_MODEL
-            )
+        self._generator = generator or EmbeddingGenerator(
+            model_name=settings.embedding_model
         )
 
     def embed(self, function_summary: str) -> list[float]:
