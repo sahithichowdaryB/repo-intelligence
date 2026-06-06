@@ -6,10 +6,8 @@ from models.entities import FunctionVectorRecord
 from services.embedding_service import EmbeddingService
 from services.python_parser import PythonParserService
 from services.qdrant_service import QdrantService
-from services.sparse_embedding_service import (
-    SparseEmbeddingService,
-    build_sparse_index_text,
-)
+from services.search_text import build_sparse_index_text, first_docstring_line
+from services.sparse_embedding_service import SparseEmbeddingService
 from services.summary_service import (
     SummaryService,
     build_summary_input,
@@ -107,7 +105,15 @@ class IndexService:
             summaries_for_embed = [item["summary"] for item in pending]
             embeddings = self._embedding.embed_batch(summaries_for_embed)
             sparse_texts = [
-                build_sparse_index_text(item["function_name"], item["summary"])
+                build_sparse_index_text(
+                    item["function_name"],
+                    item["summary"],
+                    file_path=item["file_path"],
+                    docstring=item["function"].get("docstring"),
+                    calls=item["function"].get("calls"),
+                    parameters=item["function"].get("parameters"),
+                    return_type=item["function"].get("return_type"),
+                )
                 for item in pending
             ]
             sparse_embeddings = self._sparse.embed_batch(sparse_texts)
@@ -120,6 +126,8 @@ class IndexService:
                     sparse_indices=sparse.indices,
                     sparse_values=sparse.values,
                     file_path=item["file_path"],
+                    docstring=first_docstring_line(item["function"].get("docstring")),
+                    calls=(item["function"].get("calls") or [])[:20],
                     file_hash=item["file_hash"],
                     repo_path=item["repo_path"],
                 )

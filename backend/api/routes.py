@@ -12,6 +12,7 @@ from models.schemas import (
     ScanResponse,
     SearchResponse,
 )
+from backend.core.config import load_settings
 from services import (
     DependencyGraphService,
     IndexService,
@@ -19,12 +20,15 @@ from services import (
     RepositoryScannerService,
     SearchService,
 )
+from services.graph_expansion_service import GraphExpansionService
+from services.rerank_service import CrossEncoderRerankService, create_rerank_service
 
 router = APIRouter(prefix="/api/v1", tags=["api"])
 
 _scanner = RepositoryScannerService()
 _parser = PythonParserService()
 _search: SearchService | None = None
+_search_graph: GraphExpansionService | None = None
 _index: IndexService | None = None
 _graph: DependencyGraphService | None = None
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +39,13 @@ def _get_search() -> SearchService:
     if _search is None:
         _search = SearchService()
     return _search
+
+
+def _get_search_graph() -> GraphExpansionService:
+    global _search_graph
+    if _search_graph is None:
+        _search_graph = GraphExpansionService()
+    return _search_graph
 
 
 def _get_index() -> IndexService:
@@ -194,10 +205,56 @@ def search_functions(
         le=1.0,
         description="Minimum cosine similarity score (e.g. 0.3)",
     ),
+    repo_path: str | None = Query(
+        default=None,
+        description="Repository root — required when expand_graph=true",
+    ),
+    expand_graph: bool = Query(
+        default=False,
+        description=(
+            "Use dependency graph to boost connected hits, promote callees/callers, "
+            "and demote disconnected results"
+        ),
+    ),
+    graph_depth: int = Query(
+        default=1,
+        ge=1,
+        le=3,
+        description="How many CALLS hops to expand from each hit",
+    ),
+    max_related: int = Query(
+        default=20,
+        ge=1,
+        le=100,
+        description="Maximum related functions to return from the graph",
+    ),
 ) -> SearchResponse:
+    if expand_graph and not repo_path:
+        raise HTTPException(
+            status_code=400,
+            detail="repo_path is required when expand_graph=true",
+        )
+
     try:
-        results = _get_search().search(q, top_k=top_k, min_score=min_score)
+        cfg = load_settings()
+        resolved_repo = _resolve_path(repo_path) if repo_path else None
+        payload = _get_search_graph().search(
+            q,
+            repo_path=resolved_repo,
+            top_k=top_k,
+            min_score=min_score,
+            expand_graph=expand_graph,
+            graph_depth=graph_depth,
+            max_related=max_related,
+        )
+        rerank_applied = cfg.rerank_enabled and isinstance(
+            create_rerank_service(cfg), CrossEncoderRerankService
+        )
     except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NotADirectoryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
@@ -205,4 +262,10 @@ def search_functions(
             detail=f"Search unavailable: {exc}",
         ) from exc
 
-    return SearchResponse(query=q, results=results)
+    return SearchResponse(
+        query=q,
+        rerank_applied=rerank_applied,
+        graph_expanded=payload["graph_expanded"],
+        results=payload["results"],
+        related=payload["related"],
+    )

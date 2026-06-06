@@ -2,12 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from parsers import ASTParser
+from parsers import TreeSitterParser
 from services import PythonParserService
 
 
 def test_parse_file_extracts_module_functions():
-    result = ASTParser().parse_file(
+    result = TreeSitterParser().parse_file(
         Path(__file__).resolve().parents[1] / "sample_repo/auth.py"
     )
 
@@ -33,7 +33,7 @@ def test_parse_file_extracts_module_functions():
 
 
 def test_parse_file_extracts_class_methods():
-    result = ASTParser().parse_file(
+    result = TreeSitterParser().parse_file(
         Path(__file__).resolve().parents[1] / "sample_repo/user_service.py"
     )
 
@@ -62,7 +62,7 @@ from pathlib import Path as PathAlias
 def handler(value: str) -> Optional[str]:
     return os.getenv(value)
 """
-    result = ASTParser().parse_source(source)
+    result = TreeSitterParser().parse_source(source)
 
     assert result["imports"] == ["os", "pathlib", "typing"]
     handler = result["functions"][0]
@@ -86,7 +86,7 @@ def test_parse_invalid_syntax(tmp_path: Path):
     bad_file = tmp_path / "bad.py"
     bad_file.write_text("def broken(:\n")
     with pytest.raises(ValueError, match="Syntax error"):
-        ASTParser().parse_file(bad_file)
+        TreeSitterParser().parse_file(bad_file)
 
 
 @pytest.fixture

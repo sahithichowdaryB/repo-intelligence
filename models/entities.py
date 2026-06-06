@@ -32,5 +32,7 @@ class FunctionVectorRecord(BaseModel):
     file_path: str
     sparse_indices: list[int] = Field(default_factory=list)
     sparse_values: list[float] = Field(default_factory=list)
+    docstring: str | None = None
+    calls: list[str] = Field(default_factory=list)
     file_hash: str | None = None
     repo_path: str | None = None

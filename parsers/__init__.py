@@ -1,6 +1,6 @@
-"""Repository parsing and AST extraction."""
+"""Repository parsing and Tree-sitter extraction."""
 
-from parsers.ast_parser import ASTParser
 from parsers.repository_scanner import RepositoryScanner
+from parsers.tree_sitter_parser import TreeSitterParser
 
-__all__ = ["ASTParser", "RepositoryScanner"]
+__all__ = ["RepositoryScanner", "TreeSitterParser"]

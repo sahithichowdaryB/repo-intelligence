@@ -39,6 +39,7 @@ def validate_jwt(token):
 
 
 def login(email, password):
+    """Authenticate a user with email/password and return a signed JWT."""
     users = {
         "admin@example.com": {
             "password_hash": hashlib.sha256(

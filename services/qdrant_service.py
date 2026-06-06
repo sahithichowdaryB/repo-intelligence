@@ -263,6 +263,10 @@ class QdrantService:
             "summary": record.summary,
             "file_path": record.file_path,
         }
+        if record.docstring:
+            payload["docstring"] = record.docstring
+        if record.calls:
+            payload["calls"] = record.calls
         if record.file_hash is not None:
             payload["file_hash"] = record.file_hash
         if record.repo_path is not None:
@@ -328,17 +332,23 @@ class QdrantService:
         points: list[Any],
         min_score: float | None,
     ) -> list[dict[str, Any]]:
-        results = [
-            {
-                "id": hit.payload["id"],
-                "function_name": hit.payload["function_name"],
-                "summary": hit.payload["summary"],
-                "file_path": hit.payload["file_path"],
+        results = []
+        for hit in points:
+            if hit.payload is None:
+                continue
+            payload = hit.payload
+            item: dict[str, Any] = {
+                "id": payload["id"],
+                "function_name": payload["function_name"],
+                "summary": payload["summary"],
+                "file_path": payload["file_path"],
                 "score": hit.score,
             }
-            for hit in points
-            if hit.payload is not None
-        ]
+            if payload.get("docstring"):
+                item["docstring"] = payload["docstring"]
+            if payload.get("calls"):
+                item["calls"] = payload["calls"]
+            results.append(item)
         if min_score is not None:
             results = [item for item in results if item["score"] >= min_score]
         return results

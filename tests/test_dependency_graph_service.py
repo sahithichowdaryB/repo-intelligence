@@ -37,6 +37,26 @@ def test_get_dependencies_for_login():
     assert "jwt" in deps["imports"]
 
 
+def test_expand_neighbors_links_login_to_validate_jwt():
+    repo = Path(__file__).resolve().parents[1] / "sample_repo"
+    service = DependencyGraphService()
+    graph = service.build(repo)
+
+    login_id = next(
+        node["id"] for node in graph["nodes"] if node["qualified_name"] == "login"
+    )
+    related = service.expand_neighbors(
+        graph,
+        [login_id],
+        depth=1,
+        max_related=10,
+        exclude_ids={login_id},
+    )
+
+    assert any(item["id"].endswith("::validate_jwt") for item in related)
+    assert related[0]["relation"] == "calls"
+
+
 def test_get_dependencies_not_found():
     repo = Path(__file__).resolve().parents[1] / "sample_repo"
     service = DependencyGraphService()

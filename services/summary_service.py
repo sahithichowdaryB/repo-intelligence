@@ -222,19 +222,38 @@ Source:
         )
 
     functions_block = "\n\n".join(blocks)
-    return f"""You are building semantic search summaries for a code intelligence index.
+    return f"""
+You are building semantic search summaries for a repository intelligence system.
 
-For each function below, write ONE concise sentence (max 140 characters) describing what it does for search retrieval.
-Include the qualified name at the start (e.g. "auth.validate_jwt: ...").
-Focus on behavior, not implementation trivia.
+Generate a retrieval-oriented summary for each function.
+
+Requirements:
+- Start with the qualified function name.
+- Explain the primary purpose of the function.
+- Mention important parameters if they are relevant.
+- Mention return values if important.
+- Mention significant called functions when they help explain behavior.
+- Include domain concepts such as authentication, JWT, payment, retry, caching, database access, validation, etc.
+- Focus on what the function accomplishes rather than implementation details.
+
+Write 1-3 concise sentences (maximum 160 characters).
+
+Examples:
+
+auth.login:
+Authenticates a user using username and password, retrieves user information from the database, validates credentials, and returns a JWT token.
+
+payment.retry_payment:
+Retries failed payment transactions, checks retry limits, invokes payment gateway services, and updates payment status.
 
 Return ONLY valid JSON with this exact shape:
+
 {{"summaries": ["summary for function 1", "summary for function 2", ...]}}
 
 The summaries array MUST have exactly {len(chunk)} entries in the same order as the functions.
 
-{functions_block}"""
-
+{functions_block}
+"""
 
 def _parse_summaries_json(text: str, expected_count: int) -> list[str]:
     payload = _extract_json_object(text)

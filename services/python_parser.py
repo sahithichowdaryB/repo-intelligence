@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any
 
-from parsers import ASTParser, RepositoryScanner
+from parsers import RepositoryScanner, TreeSitterParser
 
 
 class PythonParserService:
@@ -9,10 +9,10 @@ class PythonParserService:
 
     def __init__(
         self,
-        parser: ASTParser | None = None,
+        parser: TreeSitterParser | None = None,
         scanner: RepositoryScanner | None = None,
     ) -> None:
-        self._parser = parser or ASTParser()
+        self._parser = parser or TreeSitterParser()
         self._scanner = scanner or RepositoryScanner()
 
     def parse_repository(self, repo_path: Path | str) -> dict[str, Any]:

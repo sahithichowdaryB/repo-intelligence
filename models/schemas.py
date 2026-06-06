@@ -46,12 +46,59 @@ class FunctionSearchResult(BaseModel):
     function_name: str
     summary: str
     file_path: str
-    score: float
+    score: float = Field(
+        description=(
+            "Relevance in [0, 1]: hybrid retrieval score, or min-max normalized "
+            "rerank score when re-ranking ran"
+        ),
+    )
+    retrieval_score: float | None = Field(
+        default=None,
+        description="Hybrid retrieval score before cross-encoder re-ranking",
+    )
+    rerank_score: float | None = Field(
+        default=None,
+        description="Raw cross-encoder logit when re-ranking ran (for debugging)",
+    )
+    graph_boost: float | None = Field(
+        default=None,
+        description="Score added from dependency-graph connectivity",
+    )
+    graph_source: str | None = Field(
+        default=None,
+        description="search = vector hit; graph = promoted from graph neighbor",
+    )
+    graph_seed_id: str | None = Field(
+        default=None,
+        description="Search hit id that pulled this result via the graph",
+    )
+
+
+class GraphRelatedResult(BaseModel):
+    id: str
+    function_name: str
+    file_path: str
+    summary: str = ""
+    relation: str = Field(description="Graph link type: calls or called_by")
+    distance: int = Field(ge=1, description="Hops from the seed search hit")
+    seed_id: str = Field(description="Search hit id this neighbor is linked to")
 
 
 class SearchResponse(BaseModel):
     query: str
+    rerank_applied: bool = Field(
+        default=False,
+        description="True when cross-encoder re-ranking ran for this response",
+    )
+    graph_expanded: bool = Field(
+        default=False,
+        description="True when graph signals were used to re-rank or promote results",
+    )
     results: list[FunctionSearchResult]
+    related: list[GraphRelatedResult] = Field(
+        default_factory=list,
+        description="Graph neighbors not in final top_k (context only)",
+    )
 
 
 class IndexResponse(BaseModel):

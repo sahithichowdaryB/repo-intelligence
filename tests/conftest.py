@@ -1,16 +1,15 @@
-import sys
-from pathlib import Path
-
 import pytest
 from fastapi.testclient import TestClient
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+from backend.main import app
 
 
 @pytest.fixture
 def client() -> TestClient:
-    from backend.main import app
-
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def use_in_memory_graph_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests run without a Neo4j instance unless explicitly enabled."""
+    monkeypatch.setenv("NEO4J_ENABLED", "false")

@@ -21,8 +21,14 @@ def test_sparse_generator_embed_returns_first_batch_item():
 
 
 def test_build_sparse_index_text():
-    text = build_sparse_index_text("auth.validate_jwt", "Validates JWT tokens")
+    text = build_sparse_index_text(
+        "auth.validate_jwt",
+        "Validates JWT tokens",
+        file_path="/repo/auth.py",
+    )
     assert "auth.validate_jwt" in text
+    assert "validate jwt" in text
+    assert "auth.py" in text
     assert "Validates JWT" in text
 
 

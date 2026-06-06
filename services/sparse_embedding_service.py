@@ -1,10 +1,8 @@
 from embeddings.sparse_generator import SparseEmbedding, SparseEmbeddingGenerator
 from backend.core.config import settings
+from services.search_text import build_sparse_index_text
 
-
-def build_sparse_index_text(function_name: str, summary: str) -> str:
-    """Text indexed for BM25 — function names + summary for exact-term matching."""
-    return f"{function_name} {summary}".strip()
+__all__ = ["SparseEmbeddingService", "build_sparse_index_text"]
 
 
 class SparseEmbeddingService:

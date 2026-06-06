@@ -183,7 +183,11 @@ Avoid LLM calls for:
 
 ### Parsing
 
-- Tree-sitter
+- Tree-sitter (`TreeSitterParser`) — function/class/import extraction
+
+### Graph storage
+
+- Neo4j — dependency graphs from `POST /api/v1/graph/build` (`NEO4J_ENABLED=false` uses in-memory store for tests)
 
 ### Embeddings
 
@@ -196,7 +200,7 @@ Avoid LLM calls for:
 
 ### Graph Database
 
-- Neo4j
+- Neo4j (function call + import graphs; vectors remain in Qdrant)
 
 ### Storage
 

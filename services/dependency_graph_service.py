@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import Any
 
+from backend.core.config import load_settings
+from services.neo4j_graph_store import GraphStore, create_graph_store
 from services.python_parser import PythonParserService
 
 
@@ -19,22 +21,27 @@ def function_display_name(function: dict[str, Any]) -> str:
 class DependencyGraphService:
     """Build function call and import relationships from parsed Python repos."""
 
-    def __init__(self, parser: PythonParserService | None = None) -> None:
+    def __init__(
+        self,
+        parser: PythonParserService | None = None,
+        graph_store: GraphStore | None = None,
+    ) -> None:
         self._parser = parser or PythonParserService()
-        self._graphs: dict[str, dict[str, Any]] = {}
+        self._store = graph_store or create_graph_store(load_settings())
 
     def build(self, repo_path: Path | str) -> dict[str, Any]:
         root = str(Path(repo_path).expanduser().resolve())
         parsed = self._parser.parse_repository(root)
         graph = self._build_from_parsed(parsed)
-        self._graphs[root] = graph
+        self._store.save(graph)
         return graph
 
     def get_graph(self, repo_path: Path | str) -> dict[str, Any]:
         root = str(Path(repo_path).expanduser().resolve())
-        if root not in self._graphs:
-            return self.build(repo_path)
-        return self._graphs[root]
+        cached = self._store.load(root)
+        if cached is not None:
+            return cached
+        return self.build(repo_path)
 
     def get_dependencies(
         self,
@@ -76,6 +83,78 @@ class DependencyGraphService:
             "called_by": called_by,
             "imports": imports,
         }
+
+    @staticmethod
+    def expand_neighbors(
+        graph: dict[str, Any],
+        seed_ids: list[str],
+        *,
+        depth: int = 1,
+        max_related: int = 20,
+        exclude_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return graph neighbors linked to search hits via CALLS edges."""
+        if depth < 1:
+            return []
+
+        nodes_by_id = {node["id"]: node for node in graph["nodes"]}
+        outgoing: dict[str, list[str]] = {}
+        incoming: dict[str, list[str]] = {}
+
+        for edge in graph["edges"]:
+            if edge["type"] != "calls":
+                continue
+            target = edge["target"]
+            if target not in nodes_by_id:
+                continue
+            source = edge["source"]
+            outgoing.setdefault(source, []).append(target)
+            incoming.setdefault(target, []).append(source)
+
+        exclude = set(exclude_ids or ())
+        seen = set(exclude)
+        related: list[dict[str, Any]] = []
+        frontier: list[tuple[str, str, int, str]] = []
+
+        for seed_id in seed_ids:
+            if seed_id not in nodes_by_id:
+                continue
+            for target_id in outgoing.get(seed_id, []):
+                frontier.append((target_id, "calls", 1, seed_id))
+            for source_id in incoming.get(seed_id, []):
+                frontier.append((source_id, "called_by", 1, seed_id))
+
+        while frontier and len(related) < max_related:
+            node_id, relation, distance, seed_id = frontier.pop(0)
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+            node = nodes_by_id.get(node_id)
+            if node is None:
+                continue
+
+            related.append(
+                {
+                    "id": node_id,
+                    "function_name": node["qualified_name"],
+                    "file_path": node["file_path"],
+                    "summary": "",
+                    "relation": relation,
+                    "distance": distance,
+                    "seed_id": seed_id,
+                }
+            )
+
+            if distance >= depth:
+                continue
+            for target_id in outgoing.get(node_id, []):
+                if target_id not in seen:
+                    frontier.append((target_id, "calls", distance + 1, seed_id))
+            for source_id in incoming.get(node_id, []):
+                if source_id not in seen:
+                    frontier.append((source_id, "called_by", distance + 1, seed_id))
+
+        return related[:max_related]
 
     def _build_from_parsed(self, parsed: dict[str, Any]) -> dict[str, Any]:
         nodes: list[dict[str, Any]] = []
