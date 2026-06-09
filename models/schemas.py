@@ -31,14 +31,55 @@ class ParseRequest(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    question: str
-    top_k: int = Field(default=10, ge=1, le=50)
+    question: str = Field(min_length=1, description="Natural language question about the repository")
+    repo_path: str | None = Field(
+        default=None,
+        description="Repository root — required when expand_graph=true",
+    )
+    top_k: int = Field(default=5, ge=1, le=50)
+    min_score: float | None = Field(
+        default=None,
+        ge=-1.0,
+        le=1.0,
+        description="Minimum relevance score for retrieved functions",
+    )
+    expand_graph: bool = Field(
+        default=False,
+        description="Include call-graph neighbors in context and ranking",
+    )
+    graph_depth: int = Field(default=1, ge=1, le=3)
+    max_related: int = Field(default=20, ge=1, le=100)
+    include_source: bool = Field(
+        default=True,
+        description="Include source snippets in the assembled context string",
+    )
+    prefer_llm: bool = Field(
+        default=False,
+        description="Force Cursor answering when CURSOR_API_KEY is configured",
+    )
 
 
 class QueryResponse(BaseModel):
     question: str
-    results: list[dict]
+    answer: str = Field(description="Plain-text answer from retrieval or Cursor")
+    context: str = Field(description="Compressed context bundle sent to Cursor when routed")
     used_llm: bool = False
+    route: str = Field(default="retrieval", description="retrieval or cursor")
+    intent: str | None = Field(
+        default=None,
+        description="Classified question intent: lookup, explain, reasoning, or generate",
+    )
+    confidence: float | None = Field(
+        default=None,
+        description="Top retrieval score when sources are present",
+    )
+    sources: list["FunctionSearchResult"]
+    related: list["GraphRelatedResult"] = Field(default_factory=list)
+    graph_expanded: bool = False
+    fallback_reason: str | None = Field(
+        default=None,
+        description="Why retrieval was used instead of Cursor, when applicable",
+    )
 
 
 class FunctionSearchResult(BaseModel):

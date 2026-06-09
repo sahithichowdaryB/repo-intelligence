@@ -60,6 +60,13 @@ class Settings(BaseSettings):
     llm_summary_batch_size: int = 8
     llm_timeout: int = 120
 
+    # Query-time answering via Cursor SDK (uses CURSOR_API_KEY)
+    cursor_api_key: str | None = None
+    cursor_model: str = "composer-2.5"
+    ask_cursor_enabled: bool = True
+    ask_retrieval_confidence_threshold: float = 0.35
+    ask_min_source_score: float = 0.15
+
 
 def load_settings() -> Settings:
     """Read settings from the project .env (call when env may have changed)."""

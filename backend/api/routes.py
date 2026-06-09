@@ -9,11 +9,14 @@ from models.schemas import (
     IngestRequest,
     IndexResponse,
     ParseRequest,
+    QueryRequest,
+    QueryResponse,
     ScanResponse,
     SearchResponse,
 )
 from backend.core.config import load_settings
 from services import (
+    AskService,
     DependencyGraphService,
     IndexService,
     PythonParserService,
@@ -29,6 +32,7 @@ _scanner = RepositoryScannerService()
 _parser = PythonParserService()
 _search: SearchService | None = None
 _search_graph: GraphExpansionService | None = None
+_ask: AskService | None = None
 _index: IndexService | None = None
 _graph: DependencyGraphService | None = None
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +50,13 @@ def _get_search_graph() -> GraphExpansionService:
     if _search_graph is None:
         _search_graph = GraphExpansionService()
     return _search_graph
+
+
+def _get_ask() -> AskService:
+    global _ask
+    if _ask is None:
+        _ask = AskService(search_graph=_get_search_graph())
+    return _ask
 
 
 def _get_index() -> IndexService:
@@ -269,3 +280,39 @@ def search_functions(
         results=payload["results"],
         related=payload["related"],
     )
+
+
+@router.post("/ask", response_model=QueryResponse)
+def ask_repository(request: QueryRequest) -> QueryResponse:
+    if request.expand_graph and not request.repo_path:
+        raise HTTPException(
+            status_code=400,
+            detail="repo_path is required when expand_graph=true",
+        )
+
+    try:
+        resolved_repo = _resolve_path(request.repo_path) if request.repo_path else None
+        payload = _get_ask().ask(
+            request.question,
+            repo_path=resolved_repo,
+            top_k=request.top_k,
+            min_score=request.min_score,
+            expand_graph=request.expand_graph,
+            graph_depth=request.graph_depth,
+            max_related=request.max_related,
+            include_source=request.include_source,
+            prefer_llm=request.prefer_llm,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NotADirectoryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Ask unavailable: {exc}",
+        ) from exc
+
+    return QueryResponse(**payload)
