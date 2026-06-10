@@ -25,8 +25,11 @@ def test_store_creates_hybrid_collection_and_upserts_point():
     client = MagicMock()
     client.collection_exists.return_value = False
 
+    record = _sample_record()
+    record.line_start = 10
+    record.line_end = 25
     service = QdrantService(client=client, hybrid_search=True)
-    point_id = service.store(_sample_record())
+    point_id = service.store(record)
 
     client.create_collection.assert_called_once()
     kwargs = client.create_collection.call_args.kwargs
@@ -37,6 +40,8 @@ def test_store_creates_hybrid_collection_and_upserts_point():
     points = client.upsert.call_args.kwargs["points"]
     assert len(points) == 1
     assert points[0].payload["function_name"] == "validate_jwt"
+    assert points[0].payload["line_start"] == 10
+    assert points[0].payload["line_end"] == 25
     assert DENSE_VECTOR_NAME in points[0].vector
     assert len(points[0].vector[DENSE_VECTOR_NAME]) == 384
     assert SPARSE_VECTOR_NAME in points[0].vector
@@ -109,6 +114,8 @@ def test_hybrid_search_uses_rrf_fusion():
                     "function_name": "validate_jwt",
                     "summary": "validate_jwt: Validate JWT",
                     "file_path": "/repo/auth.py",
+                    "line_start": 5,
+                    "line_end": 20,
                 },
             )
         ]
@@ -130,6 +137,8 @@ def test_hybrid_search_uses_rrf_fusion():
     assert kwargs["score_threshold"] == 0.5
     assert len(results) == 1
     assert results[0]["function_name"] == "validate_jwt"
+    assert results[0]["line_start"] == 5
+    assert results[0]["line_end"] == 20
 
 
 def test_store_rejects_wrong_embedding_size():

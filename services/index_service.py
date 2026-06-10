@@ -8,6 +8,7 @@ from services.python_parser import PythonParserService
 from services.qdrant_service import QdrantService
 from services.search_text import build_sparse_index_text, first_docstring_line
 from services.sparse_embedding_service import SparseEmbeddingService
+from services.repo_metadata_service import RepoMetadataService, create_repo_metadata_service
 from services.summary_service import (
     SummaryService,
     build_summary_input,
@@ -39,12 +40,14 @@ class IndexService:
         sparse_embedding_service: SparseEmbeddingService | None = None,
         qdrant_service: QdrantService | None = None,
         summary_service: SummaryService | None = None,
+        metadata_service: RepoMetadataService | None = None,
     ) -> None:
         self._parser = parser or PythonParserService()
         self._embedding = embedding_service or EmbeddingService()
         self._sparse = sparse_embedding_service or SparseEmbeddingService()
         self._qdrant = qdrant_service or QdrantService()
         self._summary = summary_service or create_summary_service()
+        self._metadata = metadata_service or create_repo_metadata_service()
 
     def index_repository(
         self,
@@ -52,8 +55,36 @@ class IndexService:
         *,
         force_reindex: bool = False,
     ) -> dict[str, Any]:
-        repo_path = Path(repo_path)
-        parsed = self._parser.parse_repository(repo_path)
+        parsed = self._parser.parse_repository(Path(repo_path))
+        return self.index_from_parsed(parsed, force_reindex=force_reindex)
+
+    def index_from_parsed(
+        self,
+        parsed: dict[str, Any],
+        *,
+        force_reindex: bool = False,
+        record_metadata: bool = True,
+    ) -> dict[str, Any]:
+        repo_path_str = parsed["repo_path"]
+        if record_metadata:
+            self._metadata.mark_started(repo_path_str, "index")
+
+        try:
+            result = self._index_from_parsed(parsed, force_reindex=force_reindex)
+            if record_metadata:
+                self._metadata.mark_completed(repo_path_str, "index", result)
+            return result
+        except Exception as exc:
+            if record_metadata:
+                self._metadata.mark_failed(repo_path_str, str(exc))
+            raise
+
+    def _index_from_parsed(
+        self,
+        parsed: dict[str, Any],
+        *,
+        force_reindex: bool = False,
+    ) -> dict[str, Any]:
         repo_path_str = parsed["repo_path"]
 
         stored_hashes: dict[str, str] = self._qdrant.get_indexed_file_hashes(repo_path_str)
@@ -130,6 +161,8 @@ class IndexService:
                     calls=(item["function"].get("calls") or [])[:20],
                     file_hash=item["file_hash"],
                     repo_path=item["repo_path"],
+                    line_start=item["function"].get("line_start"),
+                    line_end=item["function"].get("line_end"),
                 )
                 for item, embedding, sparse in zip(
                     pending, embeddings, sparse_embeddings, strict=True
@@ -137,7 +170,7 @@ class IndexService:
             ]
             indexed_count = self._qdrant.store_batch(records)
 
-        return {
+        result = {
             "repo_path": repo_path_str,
             "indexed_count": indexed_count,
             "skipped_count": skipped_count,
@@ -154,6 +187,7 @@ class IndexService:
                 for record in records
             ],
         }
+        return result
 
     def _pending_entry(
         self,

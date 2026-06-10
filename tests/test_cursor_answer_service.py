@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from services.cursor_answer_service import (
+    AnswerResult,
     CursorAnswerService,
     build_cursor_answer_prompt,
     create_cursor_answer_service,
@@ -33,7 +34,8 @@ def test_cursor_answer_service_returns_finished_result(mock_agent):
         repo_path="/tmp/repo",
     )
 
-    assert answer == "JWT validation lives in validate_jwt."
+    assert isinstance(answer, AnswerResult)
+    assert answer.answer == "JWT validation lives in validate_jwt."
     mock_agent.prompt.assert_called_once()
     options = mock_agent.prompt.call_args.args[1]
     assert options.api_key == "test-key"

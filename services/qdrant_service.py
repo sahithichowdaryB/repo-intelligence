@@ -271,6 +271,10 @@ class QdrantService:
             payload["file_hash"] = record.file_hash
         if record.repo_path is not None:
             payload["repo_path"] = record.repo_path
+        if record.line_start is not None:
+            payload["line_start"] = record.line_start
+        if record.line_end is not None:
+            payload["line_end"] = record.line_end
 
         if self._hybrid:
             return PointStruct(
@@ -300,6 +304,8 @@ class QdrantService:
             sparse_values=sparse_values,
             file_hash=payload.get("file_hash"),
             repo_path=payload.get("repo_path"),
+            line_start=payload.get("line_start"),
+            line_end=payload.get("line_end"),
         )
 
     def _extract_vectors(
@@ -348,6 +354,10 @@ class QdrantService:
                 item["docstring"] = payload["docstring"]
             if payload.get("calls"):
                 item["calls"] = payload["calls"]
+            if payload.get("line_start") is not None:
+                item["line_start"] = payload["line_start"]
+            if payload.get("line_end") is not None:
+                item["line_end"] = payload["line_end"]
             results.append(item)
         if min_score is not None:
             results = [item for item in results if item["score"] >= min_score]

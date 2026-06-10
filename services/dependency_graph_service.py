@@ -30,8 +30,10 @@ class DependencyGraphService:
         self._store = graph_store or create_graph_store(load_settings())
 
     def build(self, repo_path: Path | str) -> dict[str, Any]:
-        root = str(Path(repo_path).expanduser().resolve())
-        parsed = self._parser.parse_repository(root)
+        parsed = self._parser.parse_repository(repo_path)
+        return self.build_from_parsed(parsed)
+
+    def build_from_parsed(self, parsed: dict[str, Any]) -> dict[str, Any]:
         graph = self._build_from_parsed(parsed)
         self._store.save(graph)
         return graph

@@ -36,3 +36,5 @@ class FunctionVectorRecord(BaseModel):
     calls: list[str] = Field(default_factory=list)
     file_hash: str | None = None
     repo_path: str | None = None
+    line_start: int | None = None
+    line_end: int | None = None

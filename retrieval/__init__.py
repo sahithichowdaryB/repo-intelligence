@@ -1,6 +1,5 @@
-"""Semantic search and context retrieval."""
+"""Context retrieval for LLM invocation."""
 
 from retrieval.context_builder import ContextBuilder
-from retrieval.semantic_search import SemanticSearchEngine
 
-__all__ = ["ContextBuilder", "SemanticSearchEngine"]
+__all__ = ["ContextBuilder"]

@@ -55,16 +55,25 @@ class QueryRequest(BaseModel):
     )
     prefer_llm: bool = Field(
         default=False,
-        description="Force Cursor answering when CURSOR_API_KEY is configured",
+        description="Force query-time LLM answering when a provider is configured",
     )
+
+
+class SourceCitation(BaseModel):
+    function_name: str
+    file_path: str
 
 
 class QueryResponse(BaseModel):
     question: str
-    answer: str = Field(description="Plain-text answer from retrieval or Cursor")
-    context: str = Field(description="Compressed context bundle sent to Cursor when routed")
+    answer: str = Field(description="Plain-text answer from retrieval or an LLM provider")
+    context: str = Field(description="Compressed context bundle sent to the LLM when routed")
     used_llm: bool = False
-    route: str = Field(default="retrieval", description="retrieval or cursor")
+    route: str = Field(default="retrieval", description="retrieval or llm")
+    llm_provider: str | None = Field(
+        default=None,
+        description="openrouter or cursor when route=llm",
+    )
     intent: str | None = Field(
         default=None,
         description="Classified question intent: lookup, explain, reasoning, or generate",
@@ -74,11 +83,15 @@ class QueryResponse(BaseModel):
         description="Top retrieval score when sources are present",
     )
     sources: list["FunctionSearchResult"]
+    citations: list[SourceCitation] = Field(
+        default_factory=list,
+        description="Functions explicitly cited by the LLM answer",
+    )
     related: list["GraphRelatedResult"] = Field(default_factory=list)
     graph_expanded: bool = False
     fallback_reason: str | None = Field(
         default=None,
-        description="Why retrieval was used instead of Cursor, when applicable",
+        description="Why retrieval was used instead of an LLM provider, when applicable",
     )
 
 
@@ -92,6 +105,14 @@ class FunctionSearchResult(BaseModel):
             "Relevance in [0, 1]: hybrid retrieval score, or min-max normalized "
             "rerank score when re-ranking ran"
         ),
+    )
+    line_start: int | None = Field(
+        default=None,
+        description="1-based start line of the function in file_path",
+    )
+    line_end: int | None = Field(
+        default=None,
+        description="1-based end line of the function in file_path",
     )
     retrieval_score: float | None = Field(
         default=None,
@@ -150,6 +171,37 @@ class IndexResponse(BaseModel):
     indexed_files: list[str] = Field(default_factory=list)
     skipped_files: list[str] = Field(default_factory=list)
     functions: list[dict]
+
+
+class IngestResponse(BaseModel):
+    repo_path: str
+    indexed_count: int
+    skipped_count: int = 0
+    deleted_count: int = 0
+    indexed_files: list[str] = Field(default_factory=list)
+    skipped_files: list[str] = Field(default_factory=list)
+    functions: list[dict]
+    node_count: int
+    edge_count: int
+
+
+class RepositoryMetadataResponse(BaseModel):
+    repo_path: str
+    status: str
+    last_run_at: str | None = None
+    last_run_type: str | None = None
+    indexed_count: int = 0
+    skipped_count: int = 0
+    deleted_count: int = 0
+    node_count: int | None = None
+    edge_count: int | None = None
+    error_message: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class RepositoryListResponse(BaseModel):
+    repositories: list[RepositoryMetadataResponse]
 
 
 class GraphBuildRequest(BaseModel):

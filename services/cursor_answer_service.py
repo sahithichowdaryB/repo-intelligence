@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from backend.core.config import Settings, load_settings, settings
+
+
+@dataclass(frozen=True)
+class SourceCitation:
+    function_name: str
+    file_path: str
+
+
+@dataclass(frozen=True)
+class AnswerResult:
+    answer: str
+    citations: tuple[SourceCitation, ...] = ()
 
 
 def build_cursor_answer_prompt(question: str, context: str) -> str:
@@ -31,11 +44,14 @@ class AnswerProvider(Protocol):
         context: str,
         *,
         repo_path: str | None = None,
-    ) -> str: ...
+        sources: list[dict[str, Any]] | None = None,
+    ) -> AnswerResult: ...
 
 
 class CursorAnswerService:
     """One-shot answers through Cursor Agent.prompt (local runtime)."""
+
+    provider_name = "cursor"
 
     def __init__(
         self,
@@ -57,7 +73,9 @@ class CursorAnswerService:
         context: str,
         *,
         repo_path: str | None = None,
-    ) -> str:
+        sources: list[dict[str, Any]] | None = None,
+    ) -> AnswerResult:
+        _ = sources
         from cursor_sdk import Agent, AgentOptions, CursorAgentError, LocalAgentOptions
 
         prompt = build_cursor_answer_prompt(question, context)
@@ -80,7 +98,7 @@ class CursorAnswerService:
         text = str(result.result or "").strip()
         if not text:
             raise ValueError("Cursor agent returned an empty answer")
-        return text
+        return AnswerResult(answer=text)
 
 
 def create_cursor_answer_service(cfg: Settings | None = None) -> AnswerProvider | None:

@@ -8,9 +8,16 @@ from typing import Any
 
 from backend.core.config import Settings, load_settings
 from retrieval.context_builder import ContextBuilder
-from services.cursor_answer_service import AnswerProvider, create_cursor_answer_service
+from services.cache_service import CacheService, create_cache_service
+from services.cursor_answer_service import AnswerProvider
+from services.llm_answer_service import answer_provider_name, create_answer_service
 from services.graph_expansion_service import GraphExpansionService
-from services.query_router import classify_intent, decide_route
+from services.query_router import (
+    RoutingThresholds,
+    classify_intent,
+    compute_retrieval_signals,
+    decide_route,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,10 +103,12 @@ class AskService:
         search_graph: GraphExpansionService | None = None,
         context_builder: ContextBuilder | None = None,
         answer_service: AnswerProvider | None = None,
+        cache_service: CacheService | None = None,
     ) -> None:
         self._search_graph = search_graph or GraphExpansionService()
         self._context_builder = context_builder or ContextBuilder()
         self._answer_override = answer_service
+        self._cache = cache_service or create_cache_service()
 
     def ask(
         self,
@@ -117,6 +126,22 @@ class AskService:
         text = question.strip()
         if not text:
             raise ValueError("Question must not be empty")
+
+        repo_path_str = str(repo_path) if repo_path is not None else None
+        cache_key = self._cache.ask_key(
+            text,
+            repo_path=repo_path_str,
+            top_k=top_k,
+            min_score=min_score,
+            expand_graph=expand_graph,
+            graph_depth=graph_depth,
+            max_related=max_related,
+            include_source=include_source,
+            prefer_llm=prefer_llm,
+        )
+        cached = self._cache.get_json(cache_key)
+        if isinstance(cached, dict) and "answer" in cached:
+            return cached
 
         cfg = load_settings()
         payload = self._search_graph.search(
@@ -145,45 +170,67 @@ class AskService:
             include_source=include_source,
         )
 
-        confidence = float(results[0]["score"]) if results else None
+        signals = compute_retrieval_signals(
+            results,
+            related=related,
+            graph_expanded=payload["graph_expanded"],
+        )
+        confidence = signals.top_score
         intent = classify_intent(text)
         answer_service = self._get_answer_service(cfg)
-        cursor_available = answer_service is not None
+        llm_available = answer_service is not None
         route = decide_route(
             question=text,
-            confidence=confidence,
-            has_results=bool(results),
-            cursor_available=cursor_available,
+            signals=signals,
+            llm_available=llm_available,
             prefer_llm=prefer_llm,
-            threshold=cfg.ask_retrieval_confidence_threshold,
+            thresholds=RoutingThresholds(
+                min_top_score=cfg.ask_retrieval_confidence_threshold,
+                min_score_gap=cfg.ask_retrieval_min_score_gap,
+                min_graph_coherence=cfg.ask_graph_coherence_threshold,
+            ),
         )
+        llm_provider = answer_provider_name(answer_service)
         fallback_reason: str | None = None
-        if intent in ("reasoning", "generate") and route == "retrieval" and not cursor_available:
-            fallback_reason = "Cursor is not configured (set CURSOR_API_KEY in .env and restart the server)"
+        if intent in ("reasoning", "generate") and route == "retrieval" and not llm_available:
+            fallback_reason = (
+                "No query-time LLM is configured "
+                "(set OPENROUTER_API_KEY or CURSOR_API_KEY in .env and restart the server)"
+            )
 
-        if route == "cursor" and answer_service is not None:
+        if route == "llm" and answer_service is not None:
             try:
-                answer = answer_service.answer(
+                result = answer_service.answer(
                     text,
                     context,
                     repo_path=str(repo_path) if repo_path else None,
+                    sources=relevant_results,
                 )
-                return {
+                citations = [
+                    {
+                        "function_name": citation.function_name,
+                        "file_path": citation.file_path,
+                    }
+                    for citation in result.citations
+                ]
+                return self._cache_and_return(cache_key, {
                     "question": text,
-                    "answer": answer,
+                    "answer": result.answer,
                     "context": context,
                     "used_llm": True,
-                    "route": "cursor",
+                    "route": "llm",
+                    "llm_provider": llm_provider,
                     "intent": intent,
                     "confidence": confidence,
                     "sources": relevant_results,
+                    "citations": citations,
                     "related": related,
                     "graph_expanded": payload["graph_expanded"],
                     "fallback_reason": None,
-                }
+                })
             except ValueError as exc:
-                logger.warning("Cursor answer failed, falling back to retrieval: %s", exc)
-                fallback_reason = f"Cursor failed: {exc}"
+                logger.warning("LLM answer failed, falling back to retrieval: %s", exc)
+                fallback_reason = f"LLM answer failed: {exc}"
 
         answer = format_retrieval_answer(text, relevant_results, related)
         if fallback_reason and intent in ("reasoning", "generate"):
@@ -192,21 +239,27 @@ class AskService:
                 "This is a function list, not a full explanation."
             )
 
-        return {
+        return self._cache_and_return(cache_key, {
             "question": text,
             "answer": answer,
             "context": context,
             "used_llm": False,
             "route": "retrieval",
+            "llm_provider": None,
             "intent": intent,
             "confidence": confidence,
             "sources": relevant_results,
+            "citations": [],
             "related": related,
             "graph_expanded": payload["graph_expanded"],
             "fallback_reason": fallback_reason,
-        }
+        })
+
+    def _cache_and_return(self, cache_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self._cache.set_json(cache_key, payload)
+        return payload
 
     def _get_answer_service(self, cfg: Settings | None = None) -> AnswerProvider | None:
         if self._answer_override is not None:
             return self._answer_override
-        return create_cursor_answer_service(cfg)
+        return create_answer_service(cfg)

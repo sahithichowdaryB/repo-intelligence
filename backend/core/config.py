@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql://repo_intelligence:repo_intelligence@localhost:5432/repo_intelligence"
     )
+    database_enabled: bool = True
+
+    redis_enabled: bool = True
+    redis_url: str = "redis://localhost:6379/0"
+    redis_ttl_seconds: int = 300
 
     neo4j_enabled: bool = True
     neo4j_uri: str = "bolt://localhost:7687"
@@ -60,11 +65,18 @@ class Settings(BaseSettings):
     llm_summary_batch_size: int = 8
     llm_timeout: int = 120
 
-    # Query-time answering via Cursor SDK (uses CURSOR_API_KEY)
+    # Query-time /ask: auto (Cursor if key, else OpenRouter), cursor, openrouter, none
+    ask_provider: str = "cursor"
+    ask_answer_model: str | None = None
+
+    # Cursor SDK for /ask (uses CURSOR_API_KEY)
     cursor_api_key: str | None = None
     cursor_model: str = "composer-2.5"
     ask_cursor_enabled: bool = True
+    # Routing: skip Cursor when retrieval signals clear these bars (lookup/explain only).
     ask_retrieval_confidence_threshold: float = 0.35
+    ask_retrieval_min_score_gap: float = 0.08
+    ask_graph_coherence_threshold: float = 0.6
     ask_min_source_score: float = 0.15
 
 

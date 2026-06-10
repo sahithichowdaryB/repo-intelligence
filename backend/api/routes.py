@@ -7,10 +7,13 @@ from models.schemas import (
     GraphBuildRequest,
     GraphResponse,
     IngestRequest,
+    IngestResponse,
     IndexResponse,
     ParseRequest,
     QueryRequest,
     QueryResponse,
+    RepositoryListResponse,
+    RepositoryMetadataResponse,
     ScanResponse,
     SearchResponse,
 )
@@ -19,11 +22,13 @@ from services import (
     AskService,
     DependencyGraphService,
     IndexService,
+    IngestionService,
     PythonParserService,
     RepositoryScannerService,
     SearchService,
 )
 from services.graph_expansion_service import GraphExpansionService
+from services.repo_metadata_service import create_repo_metadata_service
 from services.rerank_service import CrossEncoderRerankService, create_rerank_service
 
 router = APIRouter(prefix="/api/v1", tags=["api"])
@@ -35,6 +40,7 @@ _search_graph: GraphExpansionService | None = None
 _ask: AskService | None = None
 _index: IndexService | None = None
 _graph: DependencyGraphService | None = None
+_ingest: IngestionService | None = None
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -73,6 +79,16 @@ def _get_graph() -> DependencyGraphService:
     return _graph
 
 
+def _get_ingest() -> IngestionService:
+    global _ingest
+    if _ingest is None:
+        _ingest = IngestionService(
+            index_service=_get_index(),
+            graph_service=_get_graph(),
+        )
+    return _ingest
+
+
 def _resolve_path(path: str) -> Path:
     resolved = Path(path).expanduser()
     if not resolved.is_absolute():
@@ -83,6 +99,25 @@ def _resolve_path(path: str) -> Path:
 @router.get("/health")
 def health() -> dict[str, str]:
     return {"status": "healthy"}
+
+
+@router.get("/repos", response_model=RepositoryListResponse)
+def list_indexed_repositories() -> RepositoryListResponse:
+    rows = create_repo_metadata_service().list_repositories()
+    return RepositoryListResponse(
+        repositories=[RepositoryMetadataResponse(**row) for row in rows]
+    )
+
+
+@router.get("/repos/status", response_model=RepositoryMetadataResponse)
+def get_repository_status(
+    repo_path: str = Query(..., description="Repository root"),
+) -> RepositoryMetadataResponse:
+    resolved = str(_resolve_path(repo_path))
+    row = create_repo_metadata_service().get_repository(resolved)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Repository not indexed")
+    return RepositoryMetadataResponse(**row)
 
 
 @router.post("/scan", response_model=ScanResponse)
@@ -126,6 +161,30 @@ def parse_python(request: ParseRequest) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ingest", response_model=IngestResponse)
+def ingest_repository(request: IngestRequest) -> IngestResponse:
+    repo_path = _resolve_path(request.repo_path)
+
+    try:
+        result = _get_ingest().ingest(
+            repo_path,
+            force_reindex=request.force_reindex,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NotADirectoryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Ingestion unavailable: {exc}",
+        ) from exc
+
+    return IngestResponse(**result)
 
 
 @router.post("/index", response_model=IndexResponse)

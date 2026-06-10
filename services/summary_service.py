@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from backend.core.config import settings
+from services.openrouter_client import call_openrouter_chat
 
 logger = logging.getLogger(__name__)
 
@@ -159,37 +160,15 @@ class LlmSummaryService(SummaryService):
         return parsed
 
     def _call_openrouter(self, user_prompt: str) -> str:
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/repo-intelligence",
-            "X-Title": self._app_name,
-        }
-        body = {
-            "model": self._model,
-            "max_tokens": 1024,
-            "temperature": 0,
-            "messages": [{"role": "user", "content": user_prompt}],
-        }
-        url = f"{self._base_url}/chat/completions"
-
-        if self._client is not None:
-            response = self._client.post(url, headers=headers, json=body)
-        else:
-            with httpx.Client(timeout=settings.llm_timeout) as client:
-                response = client.post(url, headers=headers, json=body)
-
-        if response.status_code >= 400:
-            response.raise_for_status()
-        data = response.json()
-        choices = data.get("choices") or []
-        if not choices:
-            raise ValueError("OpenRouter response missing choices")
-        message = choices[0].get("message") or {}
-        content = message.get("content")
-        if not content or not str(content).strip():
-            raise ValueError("OpenRouter response missing message content")
-        return str(content).strip()
+        return call_openrouter_chat(
+            user_prompt=user_prompt,
+            api_key=self._api_key,
+            model=self._model,
+            base_url=self._base_url,
+            app_name=self._app_name,
+            max_tokens=1024,
+            client=self._client,
+        )
 
     def __del__(self) -> None:
         if getattr(self, "_client", None) is not None:

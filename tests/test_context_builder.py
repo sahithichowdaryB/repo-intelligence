@@ -10,6 +10,26 @@ def sample_auth_file() -> str:
     return str(Path(__file__).resolve().parents[1] / "sample_repo/auth.py")
 
 
+def test_context_builder_uses_line_numbers_without_parser(sample_auth_file: str):
+    builder = ContextBuilder()
+    chunks = [
+        {
+            "id": f"{sample_auth_file}::validate_jwt",
+            "function_name": "validate_jwt",
+            "summary": "validate_jwt: Validate JWT token",
+            "file_path": sample_auth_file,
+            "line_start": 1,
+            "line_end": 14,
+            "score": 0.95,
+        }
+    ]
+
+    context = builder.build("Where is JWT validated?", chunks)
+
+    assert "jwt.decode" in context
+    assert "```python" in context
+
+
 def test_context_builder_includes_metadata_and_source(sample_auth_file: str):
     builder = ContextBuilder()
     chunks = [

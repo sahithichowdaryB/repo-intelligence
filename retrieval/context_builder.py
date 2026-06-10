@@ -138,6 +138,11 @@ class ContextBuilder:
         if not file_path or not function_name:
             return ""
 
+        line_start = chunk.get("line_start")
+        line_end = chunk.get("line_end")
+        if line_start is not None and line_end is not None:
+            return extract_function_source(file_path, int(line_start), int(line_end))
+
         path = Path(file_path)
         if not path.is_file():
             return ""

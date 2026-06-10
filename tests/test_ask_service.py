@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from services.ask_service import AskService, filter_relevant_sources, format_retrieval_answer
+from services.cursor_answer_service import AnswerResult, SourceCitation
 
 
 def test_format_retrieval_answer_no_results():
@@ -72,7 +73,7 @@ def test_ask_service_returns_retrieval_payload():
     context_builder.build.assert_called_once()
 
 
-def test_ask_service_routes_to_cursor_for_reasoning():
+def test_ask_service_routes_to_llm_for_reasoning():
     search_graph = MagicMock()
     search_graph.search.return_value = {
         "results": [
@@ -90,7 +91,16 @@ def test_ask_service_routes_to_cursor_for_reasoning():
     context_builder = MagicMock()
     context_builder.build.return_value = "context"
     answer_service = MagicMock()
-    answer_service.answer.return_value = "Payment retry fails because max_retries is exceeded."
+    answer_service.answer.return_value = AnswerResult(
+        answer="Payment retry fails because max_retries is exceeded.",
+        citations=(
+            SourceCitation(
+                function_name="login",
+                file_path="/repo/auth.py",
+            ),
+        ),
+    )
+    answer_service.provider_name = "openrouter"
 
     service = AskService(
         search_graph=search_graph,
@@ -100,12 +110,14 @@ def test_ask_service_routes_to_cursor_for_reasoning():
     payload = service.ask("Why does payment retry fail?")
 
     assert payload["used_llm"] is True
-    assert payload["route"] == "cursor"
+    assert payload["route"] == "llm"
+    assert payload["llm_provider"] == "openrouter"
     assert payload["intent"] == "reasoning"
+    assert payload["citations"][0]["function_name"] == "login"
     answer_service.answer.assert_called_once()
 
 
-def test_ask_service_falls_back_when_cursor_fails():
+def test_ask_service_falls_back_when_llm_fails():
     search_graph = MagicMock()
     search_graph.search.return_value = {
         "results": [
@@ -123,7 +135,7 @@ def test_ask_service_falls_back_when_cursor_fails():
     context_builder = MagicMock()
     context_builder.build.return_value = "context"
     answer_service = MagicMock()
-    answer_service.answer.side_effect = ValueError("Cursor unavailable")
+    answer_service.answer.side_effect = ValueError("LLM unavailable")
 
     service = AskService(
         search_graph=search_graph,
