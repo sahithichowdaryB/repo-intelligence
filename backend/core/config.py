@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     app_name: str = "Repo Intelligence"
     debug: bool = False
     database_url: str = (
-        "postgresql://repo_intelligence:repo_intelligence@localhost:5432/repo_intelligence"
+        "postgresql+psycopg://repo_intelligence:repo_intelligence@localhost:5432/repo_intelligence"
     )
     database_enabled: bool = True
 
