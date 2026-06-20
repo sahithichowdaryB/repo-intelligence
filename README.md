@@ -18,6 +18,145 @@ The goal of this project is to extract repository knowledge once and reuse it re
 
 ---
 
+## Quick Start
+
+Run the API locally against Docker-backed services, then use the Flutter app (or curl) to ingest and ask questions about a repository.
+
+### Prerequisites
+
+- **Python 3.11+**
+- **Docker** and Docker Compose
+- **Flutter 3.3+** (optional, for the UI)
+- ~2 GB free disk for embedding/rerank models on first ingest
+
+### 1. Start infrastructure
+
+From the `repo-intelligence` directory:
+
+```bash
+docker compose up -d
+```
+
+This starts:
+
+| Service   | Purpose              | Port(s)      |
+|-----------|----------------------|--------------|
+| Postgres  | Index run metadata   | `5432`       |
+| Neo4j     | Call/import graphs   | `7474`, `7687` |
+| Qdrant    | Vector search        | `6333`, `6334` |
+| Redis     | Search/ask cache     | `6379`       |
+
+Wait until containers are healthy:
+
+```bash
+docker compose ps
+```
+
+### 2. Configure environment
+
+```bash
+cp .env.example .env
+```
+
+Defaults match `docker-compose.yml`. Adjust only if you changed ports or credentials.
+
+**Optional — LLM-backed answers and summaries**
+
+| Variable | Purpose |
+|----------|---------|
+| `CURSOR_API_KEY` | `/ask` via Cursor SDK (default provider) |
+| `OPENROUTER_API_KEY` | Index summaries and `/ask` fallback |
+| `ASK_PROVIDER` | `cursor` (default), `auto`, `openrouter`, or `none` |
+
+Retrieval-only answers work without any API keys; LLM keys are only needed when routing decides a model call is required (or when you toggle **Prefer LLM** in the UI).
+
+Set `NEO4J_ENABLED=false`, `DATABASE_ENABLED=false`, or `REDIS_ENABLED=false` to run without those services (tests use this pattern).
+
+### 3. Install Python dependencies
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+```
+
+### 4. Run the API
+
+```bash
+uvicorn backend.main:app --reload --host 0.0.0.0 --port 8002
+```
+
+- API root: [http://localhost:8002/](http://localhost:8002/)
+- OpenAPI docs: [http://localhost:8002/docs](http://localhost:8002/docs)
+- Health: [http://localhost:8002/api/v1/health](http://localhost:8002/api/v1/health)
+
+Port `8002` matches the Flutter app default.
+
+### 5. Run the Flutter UI
+
+In a second terminal:
+
+```bash
+cd flutter_app
+flutter pub get
+flutter run
+```
+
+On the **Connect** screen:
+
+- **API base URL:** `http://localhost:8002` (macOS/Linux/desktop)
+- **Repository path:** `sample_repo` (relative to the project root) or an absolute path such as `/path/to/your/repo`
+
+Then use **Index → Run ingest**, switch to **Ask**, and submit a question.
+
+**Mobile emulators:** `localhost` on the host is not reachable from an Android emulator — use `http://10.0.2.2:8002` instead. For iOS Simulator, `http://localhost:8002` usually works when the API binds to `0.0.0.0`.
+
+### 6. Try it from the terminal
+
+Ingest the bundled sample repo (parse, embed, and build the graph in one step):
+
+```bash
+curl -s -X POST http://localhost:8002/api/v1/ingest \
+  -H 'Content-Type: application/json' \
+  -d '{"repo_path":"sample_repo"}' | python3 -m json.tool
+```
+
+Ask a question:
+
+```bash
+curl -s -X POST http://localhost:8002/api/v1/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"Where is authentication handled?","repo_path":"sample_repo"}' \
+  | python3 -m json.tool
+```
+
+Semantic search without LLM:
+
+```bash
+curl -s 'http://localhost:8002/api/v1/search?q=payment+retry&repo_path=sample_repo' \
+  | python3 -m json.tool
+```
+
+### Run tests
+
+Tests disable external services automatically (in-memory graph, no Postgres/Redis):
+
+```bash
+pytest
+```
+
+### Troubleshooting
+
+| Symptom | Likely fix |
+|---------|------------|
+| `503` on ingest/search | Ensure `docker compose up -d` finished; Qdrant ready at `http://127.0.0.1:6333/readyz` |
+| Database init warning on startup | Postgres not up yet, or set `DATABASE_ENABLED=false` |
+| Slow first ingest | Sentence-transformers and rerank models download on first use |
+| Flutter cannot reach API | Confirm URL/port; use `10.0.2.2:8002` on Android emulator |
+| Neo4j auth errors | Match `NEO4J_*` in `.env` to `docker-compose.yml` (`neo4j` / `repo_intelligence`) |
+
+---
+
 ## Problem Statement
 
 LLMs provide high value for:
@@ -212,12 +351,11 @@ Avoid LLM calls for:
 
 ### Frontend
 
-- Next.js
-- React
+- Flutter (`flutter_app/`) — connect, ingest, and ask against the API
 
 ### Containerization
 
-- Docker
+- Docker Compose — Postgres, Neo4j, Qdrant, Redis (API runs locally via uvicorn)
 
 ---
 
@@ -275,7 +413,9 @@ LLM integration
 
 Deliverables:
 
-- optimized Claude context generation
+- smart `/ask` routing (retrieval-first)
+- Cursor SDK and OpenRouter providers
+- optimized context passed to models only when needed
 
 ---
 
