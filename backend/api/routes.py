@@ -109,33 +109,7 @@ def list_indexed_repositories() -> RepositoryListResponse:
     )
 
 
-@router.get("/repos/status", response_model=RepositoryMetadataResponse)
-def get_repository_status(
-    repo_path: str = Query(..., description="Repository root"),
-) -> RepositoryMetadataResponse:
-    resolved = str(_resolve_path(repo_path))
-    row = create_repo_metadata_service().get_repository(resolved)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Repository not indexed")
-    return RepositoryMetadataResponse(**row)
 
-
-@router.post("/scan", response_model=ScanResponse)
-def scan_repository(request: IngestRequest) -> ScanResponse:
-    repo_path = _resolve_path(request.repo_path)
-
-    try:
-        files = _scanner.list_files(repo_path)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except NotADirectoryError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    return ScanResponse(
-        repo_path=str(repo_path),
-        file_count=len(files),
-        files=[str(path) for path in files],
-    )
 
 
 @router.post("/parse")

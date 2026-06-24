@@ -256,6 +256,9 @@ class AskService:
         })
 
     def _cache_and_return(self, cache_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        fallback = payload.get("fallback_reason")
+        if isinstance(fallback, str) and fallback.startswith("LLM answer failed:"):
+            return payload
         self._cache.set_json(cache_key, payload)
         return payload
 

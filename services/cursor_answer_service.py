@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -76,19 +77,26 @@ class CursorAnswerService:
         sources: list[dict[str, Any]] | None = None,
     ) -> AnswerResult:
         _ = sources
-        from cursor_sdk import Agent, AgentOptions, CursorAgentError, LocalAgentOptions
+        from cursor_sdk import Agent, AgentOptions, Client, CursorAgentError, LocalAgentOptions
 
         prompt = build_cursor_answer_prompt(question, context)
-        options_kwargs: dict[str, Any] = {
-            "api_key": self._api_key,
-            "model": self._model,
-        }
-        if repo_path:
-            cwd = str(Path(repo_path).expanduser().resolve())
-            options_kwargs["local"] = LocalAgentOptions(cwd=cwd)
+        workspace = (
+            str(Path(repo_path).expanduser().resolve())
+            if repo_path
+            else os.getcwd()
+        )
+        local = LocalAgentOptions(cwd=workspace)
+        options = AgentOptions(
+            api_key=self._api_key,
+            model=self._model,
+            local=local,
+        )
 
         try:
-            result = Agent.prompt(prompt, AgentOptions(**options_kwargs))
+            # Use a dedicated bridge per request. The SDK's process-global default
+            # bridge (Agent.prompt without client=) is unreliable inside uvicorn.
+            with Client.launch_bridge(workspace=workspace, local=local) as client:
+                result = Agent.prompt(prompt, options, client=client)
         except CursorAgentError as exc:
             raise ValueError(f"Cursor agent failed to start: {exc}") from exc
 
