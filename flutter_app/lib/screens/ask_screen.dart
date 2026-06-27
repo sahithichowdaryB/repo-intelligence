@@ -78,7 +78,6 @@ class _AskScreenState extends State<AskScreen> {
           controller: _questionController,
           decoration: const InputDecoration(
             labelText: 'Question',
-            hintText: 'Where is JWT validation implemented?',
             border: OutlineInputBorder(),
           ),
           maxLines: 4,
@@ -107,44 +106,6 @@ class _AskScreenState extends State<AskScreen> {
                 )
               : const Icon(Icons.send),
           label: Text(_loading ? 'Asking…' : 'Ask'),
-        ),
-        const SizedBox(height: 24),
-        const _ExampleChips(),
-      ],
-    );
-  }
-}
-
-class _ExampleChips extends StatelessWidget {
-  const _ExampleChips();
-
-  static const _examples = [
-    'Where is JWT validated?',
-    'What does validate_jwt do?',
-    'Explain the authentication flow',
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Examples', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: _examples
-              .map(
-                (q) => ActionChip(
-                  label: Text(q),
-                  onPressed: () {
-                    final state = context.findAncestorStateOfType<_AskScreenState>();
-                    state?._questionController.text = q;
-                  },
-                ),
-              )
-              .toList(),
         ),
       ],
     );
