@@ -269,6 +269,73 @@ def _has_syntax_errors(root: Node) -> bool:
     return False
 
 
+def _string_literal_value(node: Node, source: bytes) -> str | None:
+    if node.type != "string":
+        return None
+    text = _node_text(node, source).strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {"'", '"'}:
+        return text[1:-1]
+    return text.strip("'\"")
+
+
+def _is_main_guard_condition(node: Node, source: bytes) -> bool:
+    """Return True for ``if __name__ == "__main__":`` (either operand order)."""
+    if node.type != "comparison_operator":
+        return False
+
+    identifiers: list[str] = []
+    literals: list[str] = []
+    for child in node.children:
+        if child.type == "identifier":
+            identifiers.append(_node_text(child, source))
+        elif child.type == "string":
+            value = _string_literal_value(child, source)
+            if value is not None:
+                literals.append(value)
+
+    return "__name__" in identifiers and "__main__" in literals
+
+
+def _main_guard_block(if_node: Node) -> Node | None:
+    for child in if_node.children:
+        if child.type == "block":
+            return child
+    return None
+
+
+def _parse_entry_points(root: Node, source: bytes) -> list[dict[str, Any]]:
+    """Detect module-level ``if __name__ == "__main__":`` blocks."""
+    entry_points: list[dict[str, Any]] = []
+
+    for child in root.children:
+        if child.type != "if_statement":
+            continue
+
+        condition: Node | None = None
+        for inner in child.children:
+            if inner.type == "comparison_operator":
+                condition = inner
+                break
+
+        if condition is None or not _is_main_guard_condition(condition, source):
+            continue
+
+        block = _main_guard_block(child)
+        if block is None:
+            continue
+
+        entry_points.append(
+            {
+                "kind": "main_guard",
+                "line_start": child.start_point[0] + 1,
+                "line_end": child.end_point[0] + 1,
+                "calls": _extract_calls(block, source),
+            }
+        )
+
+    return entry_points
+
+
 class TreeSitterParser:
     """Extract functions, classes, imports, and call graphs from Python source."""
 
@@ -314,6 +381,7 @@ class TreeSitterParser:
             "imports": imports,
             "functions": module_functions + class_methods,
             "classes": classes,
+            "entry_points": _parse_entry_points(root, source_bytes),
         }
 
     def parse_repository(

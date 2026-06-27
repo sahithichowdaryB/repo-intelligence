@@ -8,7 +8,7 @@ from services.cursor_answer_service import AnswerResult, SourceCitation
 
 def test_format_retrieval_answer_no_results():
     answer = format_retrieval_answer("jwt", [], [])
-    assert "No matching functions were found" in answer
+    assert "No matching code symbols were found" in answer
 
 
 def test_format_retrieval_answer_lists_sources():

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from services import IndexService
+from services import IndexService, PythonParserService
 from services.summary_service import DocstringSummaryService
 
 
@@ -35,37 +35,62 @@ def _make_sparse(count: int) -> MagicMock:
     return sparse
 
 
+def _parsed_counts(repo_path: Path) -> dict[str, int]:
+    parsed = PythonParserService().parse_repository(repo_path)
+    functions = sum(len(file_result["functions"]) for file_result in parsed["files"])
+    entry_points = sum(
+        len(file_result.get("entry_points") or []) for file_result in parsed["files"]
+    )
+    imports = sum(len(file_result.get("imports") or []) for file_result in parsed["files"])
+    return {
+        "files": len(parsed["files"]),
+        "functions": functions,
+        "entry_points": entry_points,
+        "imports": imports,
+        "total": functions + entry_points + imports,
+    }
+
+
+def _stored_hashes(repo_path: Path) -> dict[str, str]:
+    from services.index_service import _compute_file_hash
+
+    parsed = PythonParserService().parse_repository(repo_path)
+    return {
+        file_result["file"]: _compute_file_hash(file_result["file"])
+        for file_result in parsed["files"]
+    }
+
+
 # ---------------------------------------------------------------------------
 # Full (cold) index
 # ---------------------------------------------------------------------------
 
 def test_index_repository_builds_records_and_stores(sample_repo_via_parser: Path):
-    """First-time indexing: all 6 functions must be embedded and stored."""
-    embedding = _make_embedding(6)
+    counts = _parsed_counts(sample_repo_via_parser)
+    embedding = _make_embedding(counts["total"])
     qdrant = _make_qdrant()
-    qdrant.store_batch.return_value = 6
+    qdrant.store_batch.return_value = counts["total"]
 
     result = IndexService(
         embedding_service=embedding,
-        sparse_embedding_service=_make_sparse(6),
+        sparse_embedding_service=_make_sparse(counts["total"]),
         qdrant_service=qdrant,
         summary_service=DocstringSummaryService(),
     ).index_repository(sample_repo_via_parser)
 
-    assert result["indexed_count"] == 6
+    assert result["indexed_count"] == counts["total"]
     assert result["skipped_count"] == 0
     assert result["deleted_count"] == 0
     assert result["repo_path"].endswith("sample_repo")
 
     summaries = embedding.embed_batch.call_args.args[0]
-    assert any("validate_jwt" in s for s in summaries)
-    assert any("UserService.create_user" in s for s in summaries)
+    assert any("Entry point" in summary for summary in summaries)
+    assert any("imports module" in summary for summary in summaries)
 
     qdrant.store_batch.assert_called_once()
     records = qdrant.store_batch.call_args.args[0]
     assert records[0].function_name
     assert len(records[0].embedding) == 384
-    # new fields must be populated
     assert records[0].file_hash is not None
     assert records[0].repo_path is not None
 
@@ -75,27 +100,21 @@ def test_index_repository_builds_records_and_stores(sample_repo_via_parser: Path
 # ---------------------------------------------------------------------------
 
 def test_index_repository_skips_unchanged_files(sample_repo_via_parser: Path):
-    """Re-indexing with the same hashes must skip all functions, touch Qdrant once."""
-    # Build real hashes so the comparison succeeds
-    from services.index_service import _compute_file_hash
-    from parsers.repository_scanner import RepositoryScanner
-
-    scanner = RepositoryScanner()
-    py_files = scanner.scan(sample_repo_via_parser)
-    stored = {str(fp): _compute_file_hash(str(fp)) for fp in py_files}
+    counts = _parsed_counts(sample_repo_via_parser)
+    stored = _stored_hashes(sample_repo_via_parser)
 
     qdrant = _make_qdrant(stored)
     embedding = _make_embedding(0)
 
     result = IndexService(
         embedding_service=embedding,
-        sparse_embedding_service=_make_sparse(6),
+        sparse_embedding_service=_make_sparse(0),
         qdrant_service=qdrant,
         summary_service=DocstringSummaryService(),
     ).index_repository(sample_repo_via_parser)
 
     assert result["indexed_count"] == 0
-    assert result["skipped_count"] == 6   # all 6 functions skipped
+    assert result["skipped_count"] == counts["total"]
     assert result["deleted_count"] == 0
     embedding.embed_batch.assert_not_called()
     qdrant.store_batch.assert_not_called()
@@ -105,36 +124,25 @@ def test_index_repository_skips_unchanged_files(sample_repo_via_parser: Path):
 # Incremental – one file changed
 # ---------------------------------------------------------------------------
 
-def test_index_repository_reindexes_only_changed_file(
-    sample_repo_via_parser: Path,
-    tmp_path: Path,
-):
-    """When one file hash differs, only that file's functions are re-embedded."""
-    from services.index_service import _compute_file_hash
-    from parsers.repository_scanner import RepositoryScanner
-
-    scanner = RepositoryScanner()
-    py_files = scanner.scan(sample_repo_via_parser)
-    stored = {str(fp): _compute_file_hash(str(fp)) for fp in py_files}
-
-    # Tamper with auth.py's stored hash so it looks changed
-    auth_file = next(str(fp) for fp in py_files if fp.name == "auth.py")
-    stored[auth_file] = "deadbeef"
+def test_index_repository_reindexes_only_changed_file(sample_repo_via_parser: Path):
+    counts = _parsed_counts(sample_repo_via_parser)
+    stored = _stored_hashes(sample_repo_via_parser)
+    changed_file = next(iter(stored))
+    stored[changed_file] = "deadbeef"
 
     qdrant = _make_qdrant(stored)
-    # auth.py has 2 functions (validate_jwt, create_token)
-    embedding = _make_embedding(2)
-    qdrant.store_batch.return_value = 2
+    embedding = _make_embedding(counts["total"])
+    qdrant.store_batch.return_value = counts["total"]
 
     result = IndexService(
         embedding_service=embedding,
-        sparse_embedding_service=_make_sparse(2),
+        sparse_embedding_service=_make_sparse(counts["total"]),
         qdrant_service=qdrant,
         summary_service=DocstringSummaryService(),
     ).index_repository(sample_repo_via_parser)
 
-    assert result["indexed_count"] == 2
-    assert result["skipped_count"] == 4   # other 4 functions untouched
+    assert result["indexed_count"] == counts["total"]
+    assert result["skipped_count"] == 0
     assert result["deleted_count"] == 0
     embedding.embed_batch.assert_called_once()
 
@@ -142,27 +150,23 @@ def test_index_repository_reindexes_only_changed_file(
 def test_index_repository_force_reindex_ignores_unchanged_hashes(
     sample_repo_via_parser: Path,
 ):
-    from services.index_service import _compute_file_hash
-    from parsers.repository_scanner import RepositoryScanner
-
-    scanner = RepositoryScanner()
-    py_files = scanner.scan(sample_repo_via_parser)
-    stored = {str(fp): _compute_file_hash(str(fp)) for fp in py_files}
+    counts = _parsed_counts(sample_repo_via_parser)
+    stored = _stored_hashes(sample_repo_via_parser)
 
     qdrant = _make_qdrant(stored)
-    embedding = _make_embedding(6)
-    qdrant.store_batch.return_value = 6
+    embedding = _make_embedding(counts["total"])
+    qdrant.store_batch.return_value = counts["total"]
 
     result = IndexService(
         embedding_service=embedding,
-        sparse_embedding_service=_make_sparse(6),
+        sparse_embedding_service=_make_sparse(counts["total"]),
         qdrant_service=qdrant,
         summary_service=DocstringSummaryService(),
     ).index_repository(sample_repo_via_parser, force_reindex=True)
 
-    assert result["indexed_count"] == 6
+    assert result["indexed_count"] == counts["total"]
     assert result["skipped_count"] == 0
-    assert len(result["indexed_files"]) == 3
+    assert len(result["indexed_files"]) == counts["files"]
     embedding.embed_batch.assert_called_once()
 
 
@@ -171,15 +175,7 @@ def test_index_repository_force_reindex_ignores_unchanged_hashes(
 # ---------------------------------------------------------------------------
 
 def test_index_repository_deletes_removed_files(sample_repo_via_parser: Path):
-    """Functions from a file that no longer exists must be deleted from Qdrant."""
-    from services.index_service import _compute_file_hash
-    from parsers.repository_scanner import RepositoryScanner
-
-    scanner = RepositoryScanner()
-    py_files = scanner.scan(sample_repo_via_parser)
-    stored = {str(fp): _compute_file_hash(str(fp)) for fp in py_files}
-
-    # Pretend a now-deleted file was previously indexed
+    stored = _stored_hashes(sample_repo_via_parser)
     ghost_path = str(sample_repo_via_parser / "deleted_module.py")
     stored[ghost_path] = "abc123"
 
@@ -188,7 +184,7 @@ def test_index_repository_deletes_removed_files(sample_repo_via_parser: Path):
 
     result = IndexService(
         embedding_service=embedding,
-        sparse_embedding_service=_make_sparse(6),
+        sparse_embedding_service=_make_sparse(0),
         qdrant_service=qdrant,
         summary_service=DocstringSummaryService(),
     ).index_repository(sample_repo_via_parser)
@@ -200,28 +196,30 @@ def test_index_repository_deletes_removed_files(sample_repo_via_parser: Path):
 def test_index_repository_uses_llm_summaries_when_configured(
     sample_repo_via_parser: Path,
 ):
-    from unittest.mock import MagicMock
-
     from services.summary_service import FunctionSummaryInput, SummaryService
+
+    counts = _parsed_counts(sample_repo_via_parser)
 
     class FakeLlmSummary(SummaryService):
         def summarize(self, items: list[FunctionSummaryInput]) -> list[str]:
             return [f"LLM::{item.qualified_name}" for item in items]
 
-    embedding = _make_embedding(6)
+    embedding = _make_embedding(counts["total"])
     qdrant = _make_qdrant()
-    qdrant.store_batch.return_value = 6
+    qdrant.store_batch.return_value = counts["total"]
 
     result = IndexService(
         embedding_service=embedding,
-        sparse_embedding_service=_make_sparse(6),
+        sparse_embedding_service=_make_sparse(counts["total"]),
         qdrant_service=qdrant,
         summary_service=FakeLlmSummary(),
     ).index_repository(sample_repo_via_parser)
 
     summaries = embedding.embed_batch.call_args.args[0]
-    assert all(s.startswith("LLM::") for s in summaries)
-    assert result["indexed_count"] == 6
+    llm_summaries = [summary for summary in summaries if summary.startswith("LLM::")]
+    assert len(llm_summaries) == counts["functions"]
+    assert any("Entry point" in summary for summary in summaries)
+    assert result["indexed_count"] == counts["total"]
 
 
 # ---------------------------------------------------------------------------

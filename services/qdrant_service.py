@@ -216,8 +216,16 @@ class QdrantService:
         return self._format_hits(response.points, min_score)
 
     @staticmethod
-    def build_record_id(file_path: str, function_name: str) -> str:
-        return f"{file_path}::{function_name}"
+    def build_record_id(file_path: str, symbol_name: str) -> str:
+        return f"{file_path}::{symbol_name}"
+
+    @staticmethod
+    def build_entry_point_record_id(file_path: str, line_start: int) -> str:
+        return f"{file_path}::__entry_point__::{line_start}"
+
+    @staticmethod
+    def build_import_record_id(file_path: str, module_name: str) -> str:
+        return f"{file_path}::import::{module_name}"
 
     @staticmethod
     def _to_point_id(record_id: str) -> str:
@@ -262,11 +270,14 @@ class QdrantService:
             "function_name": record.function_name,
             "summary": record.summary,
             "file_path": record.file_path,
+            "record_type": record.record_type,
         }
         if record.docstring:
             payload["docstring"] = record.docstring
         if record.calls:
             payload["calls"] = record.calls
+        if record.import_module:
+            payload["import_module"] = record.import_module
         if record.file_hash is not None:
             payload["file_hash"] = record.file_hash
         if record.repo_path is not None:
@@ -302,10 +313,12 @@ class QdrantService:
             embedding=dense,
             sparse_indices=sparse_indices,
             sparse_values=sparse_values,
+            record_type=payload.get("record_type") or "function",
             file_hash=payload.get("file_hash"),
             repo_path=payload.get("repo_path"),
             line_start=payload.get("line_start"),
             line_end=payload.get("line_end"),
+            import_module=payload.get("import_module"),
         )
 
     def _extract_vectors(
@@ -348,12 +361,15 @@ class QdrantService:
                 "function_name": payload["function_name"],
                 "summary": payload["summary"],
                 "file_path": payload["file_path"],
+                "record_type": payload.get("record_type") or "function",
                 "score": hit.score,
             }
             if payload.get("docstring"):
                 item["docstring"] = payload["docstring"]
             if payload.get("calls"):
                 item["calls"] = payload["calls"]
+            if payload.get("import_module"):
+                item["import_module"] = payload["import_module"]
             if payload.get("line_start") is not None:
                 item["line_start"] = payload["line_start"]
             if payload.get("line_end") is not None:

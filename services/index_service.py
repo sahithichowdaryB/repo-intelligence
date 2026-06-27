@@ -6,7 +6,12 @@ from models.entities import FunctionVectorRecord
 from services.embedding_service import EmbeddingService
 from services.python_parser import PythonParserService
 from services.qdrant_service import QdrantService
-from services.search_text import build_sparse_index_text, first_docstring_line
+from services.search_text import (
+    build_entry_point_summary,
+    build_import_summary,
+    build_sparse_index_text,
+    first_docstring_line,
+)
 from services.sparse_embedding_service import SparseEmbeddingService
 from services.repo_metadata_service import RepoMetadataService, create_repo_metadata_service
 from services.summary_service import (
@@ -25,12 +30,20 @@ def _compute_file_hash(file_path: str) -> str:
     return md5.hexdigest()
 
 
+def _file_record_count(file_result: dict[str, Any]) -> int:
+    return (
+        len(file_result["functions"])
+        + len(file_result.get("entry_points") or [])
+        + len(file_result.get("imports") or [])
+    )
+
+
 class IndexService:
-    """Parse a repository, embed function summaries, and store them in Qdrant.
+    """Parse a repository, embed symbol summaries, and store them in Qdrant.
 
     On subsequent calls for the same repository only files whose content has
-    changed (detected via MD5 hash) are re-embedded and re-upserted.  Functions
-    belonging to files that have been deleted are removed from the index.
+    changed (detected via MD5 hash) are re-embedded and re-upserted.  Indexed
+    symbols belonging to files that have been deleted are removed from the index.
     """
 
     def __init__(
@@ -112,26 +125,61 @@ class IndexService:
             current_hash = current_file_hashes[fp]
             unchanged = stored_hashes.get(fp) == current_hash
             if not force_reindex and unchanged:
-                skipped_count += len(file_result["functions"])
+                skipped_count += _file_record_count(file_result)
                 skipped_files.append(fp)
                 continue
             indexed_files.append(fp)
             for function in file_result["functions"]:
                 pending.append(
-                    self._pending_entry(fp, function, current_hash, repo_path_str)
+                    self._pending_function_entry(fp, function, current_hash, repo_path_str)
+                )
+            for entry_point in file_result.get("entry_points") or []:
+                pending.append(
+                    self._pending_entry_point_entry(
+                        fp,
+                        entry_point,
+                        current_hash,
+                        repo_path_str,
+                    )
+                )
+            for module_name in file_result.get("imports") or []:
+                pending.append(
+                    self._pending_import_entry(
+                        fp,
+                        module_name,
+                        current_hash,
+                        repo_path_str,
+                    )
                 )
 
         indexed_count = 0
         records: list[FunctionVectorRecord] = []
 
         if pending:
+            function_items = [item for item in pending if item["record_type"] == "function"]
             summary_inputs = [
                 build_summary_input(item["file_path"], item["function"])
-                for item in pending
+                for item in function_items
             ]
-            summaries = self._summary.summarize(summary_inputs)
-            for item, summary in zip(pending, summaries, strict=True):
-                item["summary"] = summary
+            function_summaries = self._summary.summarize(summary_inputs) if summary_inputs else []
+            summary_by_id = {
+                item["id"]: summary
+                for item, summary in zip(function_items, function_summaries, strict=True)
+            }
+
+            for item in pending:
+                if item["record_type"] == "function":
+                    item["summary"] = summary_by_id[item["id"]]
+                elif item["record_type"] == "entry_point":
+                    item["summary"] = build_entry_point_summary(
+                        item["file_path"],
+                        item["entry_point"],
+                    )
+                elif item["record_type"] == "import":
+                    item["summary"] = build_import_summary(
+                        item["file_path"],
+                        item["import_module"],
+                    )
 
             summaries_for_embed = [item["summary"] for item in pending]
             embeddings = self._embedding.embed_batch(summaries_for_embed)
@@ -140,10 +188,18 @@ class IndexService:
                     item["function_name"],
                     item["summary"],
                     file_path=item["file_path"],
-                    docstring=item["function"].get("docstring"),
-                    calls=item["function"].get("calls"),
-                    parameters=item["function"].get("parameters"),
-                    return_type=item["function"].get("return_type"),
+                    docstring=item.get("function", {}).get("docstring")
+                    if item["record_type"] == "function"
+                    else None,
+                    calls=item.get("calls"),
+                    parameters=item.get("function", {}).get("parameters")
+                    if item["record_type"] == "function"
+                    else None,
+                    return_type=item.get("function", {}).get("return_type")
+                    if item["record_type"] == "function"
+                    else None,
+                    record_type=item["record_type"],
+                    import_module=item.get("import_module"),
                 )
                 for item in pending
             ]
@@ -157,12 +213,16 @@ class IndexService:
                     sparse_indices=sparse.indices,
                     sparse_values=sparse.values,
                     file_path=item["file_path"],
-                    docstring=first_docstring_line(item["function"].get("docstring")),
-                    calls=(item["function"].get("calls") or [])[:20],
+                    record_type=item["record_type"],
+                    docstring=first_docstring_line(item.get("function", {}).get("docstring"))
+                    if item["record_type"] == "function"
+                    else None,
+                    calls=(item.get("calls") or [])[:20],
+                    import_module=item.get("import_module"),
                     file_hash=item["file_hash"],
                     repo_path=item["repo_path"],
-                    line_start=item["function"].get("line_start"),
-                    line_end=item["function"].get("line_end"),
+                    line_start=item.get("line_start"),
+                    line_end=item.get("line_end"),
                 )
                 for item, embedding, sparse in zip(
                     pending, embeddings, sparse_embeddings, strict=True
@@ -177,19 +237,30 @@ class IndexService:
             "deleted_count": len(stale_files),
             "indexed_files": indexed_files,
             "skipped_files": skipped_files,
+            "records": [
+                {
+                    "id": record.id,
+                    "function_name": record.function_name,
+                    "summary": record.summary,
+                    "file_path": record.file_path,
+                    "record_type": record.record_type,
+                }
+                for record in records
+            ],
             "functions": [
                 {
                     "id": record.id,
                     "function_name": record.function_name,
                     "summary": record.summary,
                     "file_path": record.file_path,
+                    "record_type": record.record_type,
                 }
                 for record in records
             ],
         }
         return result
 
-    def _pending_entry(
+    def _pending_function_entry(
         self,
         file_path: str,
         function: dict[str, Any],
@@ -205,7 +276,54 @@ class IndexService:
         return {
             "id": record_id,
             "function_name": function_name,
+            "record_type": "function",
             "function": function,
+            "file_path": file_path,
+            "file_hash": file_hash,
+            "repo_path": repo_path,
+            "calls": function.get("calls") or [],
+            "line_start": function.get("line_start"),
+            "line_end": function.get("line_end"),
+        }
+
+    def _pending_entry_point_entry(
+        self,
+        file_path: str,
+        entry_point: dict[str, Any],
+        file_hash: str,
+        repo_path: str,
+    ) -> dict[str, Any]:
+        line_start = int(entry_point["line_start"])
+        record_id = QdrantService.build_entry_point_record_id(file_path, line_start)
+
+        return {
+            "id": record_id,
+            "function_name": "__entry_point__",
+            "record_type": "entry_point",
+            "entry_point": entry_point,
+            "file_path": file_path,
+            "file_hash": file_hash,
+            "repo_path": repo_path,
+            "calls": entry_point.get("calls") or [],
+            "line_start": line_start,
+            "line_end": entry_point.get("line_end"),
+        }
+
+    def _pending_import_entry(
+        self,
+        file_path: str,
+        module_name: str,
+        file_hash: str,
+        repo_path: str,
+    ) -> dict[str, Any]:
+        record_id = QdrantService.build_import_record_id(file_path, module_name)
+        function_name = f"import:{module_name}"
+
+        return {
+            "id": record_id,
+            "function_name": function_name,
+            "record_type": "import",
+            "import_module": module_name,
             "file_path": file_path,
             "file_hash": file_hash,
             "repo_path": repo_path,

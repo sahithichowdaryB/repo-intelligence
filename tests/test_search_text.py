@@ -74,3 +74,32 @@ def test_build_rerank_passage_structured_multiline():
     assert "Summary: Does foo" in passage
     assert "Docstring: Foo helper." in passage
     assert "Calls: bar, baz" in passage
+
+
+def test_enrich_search_query_adds_entry_point_hints():
+    enriched = enrich_search_query("What is the entry point?")
+    assert "entry point" in enriched
+    assert "__main__" in enriched
+
+
+def test_build_sparse_index_text_for_entry_point_and_import():
+    entry_text = build_sparse_index_text(
+        "__entry_point__",
+        "Entry point jarvis.py: script starts at line 149",
+        file_path="/repo/jarvis.py",
+        record_type="entry_point",
+        calls=["wishme", "takecommand"],
+    )
+    assert "entry point" in entry_text
+    assert "__main__" in entry_text
+    assert "wishme" in entry_text
+
+    import_text = build_sparse_index_text(
+        "import:wikipedia",
+        "jarvis.py imports module wikipedia",
+        file_path="/repo/jarvis.py",
+        record_type="import",
+        import_module="wikipedia",
+    )
+    assert "import" in import_text
+    assert "wikipedia" in import_text

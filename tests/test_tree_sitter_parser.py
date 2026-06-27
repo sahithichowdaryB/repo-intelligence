@@ -89,6 +89,48 @@ def test_parse_invalid_syntax(tmp_path: Path):
         TreeSitterParser().parse_file(bad_file)
 
 
+def test_parse_entry_point_main_guard():
+    source = '''
+def helper():
+    pass
+
+if __name__ == "__main__":
+    wishme()
+    helper()
+'''
+    result = TreeSitterParser().parse_source(source)
+
+    assert len(result["entry_points"]) == 1
+    entry = result["entry_points"][0]
+    assert entry["kind"] == "main_guard"
+    assert entry["line_start"] == 5
+    assert entry["calls"] == ["helper", "wishme"]
+
+
+def test_parse_entry_point_absent_when_no_main_guard():
+    source = """
+def run():
+    start()
+"""
+    result = TreeSitterParser().parse_source(source)
+    assert result["entry_points"] == []
+
+
+def test_parse_jarvis_entry_point():
+    jarvis_path = Path(__file__).resolve().parents[1] / "sample_repo/Jarvis/jarvis.py"
+    if not jarvis_path.is_file():
+        pytest.skip("sample Jarvis repo not present")
+
+    result = TreeSitterParser().parse_file(jarvis_path)
+
+    assert len(result["entry_points"]) == 1
+    entry = result["entry_points"][0]
+    assert entry["kind"] == "main_guard"
+    assert entry["line_start"] == 149
+    assert "wishme" in entry["calls"]
+    assert "takecommand" in entry["calls"]
+
+
 @pytest.fixture
 def sample_repo_via_parser() -> Path:
     return Path(__file__).resolve().parents[1] / "sample_repo"

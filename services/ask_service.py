@@ -45,23 +45,31 @@ def format_retrieval_answer(
     """Build a plain-text answer from search hits and graph neighbors."""
     if not results:
         return (
-            f'No matching functions were found in the indexed repository for: "{question}". '
+            f'No matching code symbols were found in the indexed repository for: "{question}". '
             "Try indexing the repository first or rephrasing the question."
         )
 
     lines = [
-        f'Relevant functions for: "{question}"',
+        f'Relevant matches for: "{question}"',
         "",
     ]
 
     for index, result in enumerate(results, start=1):
+        record_type = str(result.get("record_type") or "function")
         name = result.get("function_name") or "unknown"
         file_path = result.get("file_path") or "unknown file"
         summary = str(result.get("summary") or "").strip() or "No summary available."
         score = result.get("score")
         score_text = f" (relevance {float(score):.2f})" if score is not None else ""
 
-        lines.append(f"{index}. {name} — {file_path}{score_text}")
+        if record_type == "entry_point":
+            label = "Entry point"
+        elif record_type == "import":
+            label = f"Import ({result.get('import_module') or name})"
+        else:
+            label = name
+
+        lines.append(f"{index}. {label} — {file_path}{score_text}")
         lines.append(f"   {summary}")
 
         calls = result.get("calls")

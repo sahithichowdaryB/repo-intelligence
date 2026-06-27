@@ -22,9 +22,21 @@ _AUTH_INTENT = re.compile(
     re.I,
 )
 
+_ENTRY_POINT_INTENT = re.compile(
+    r"\b(?:entry\s*point|entrypoint|main\s+file|startup|how\s+to\s+run|"
+    r"run\s+the\s+app|start(?:s|ing)?\s+the\s+app|__main__)\b",
+    re.I,
+)
+
+_IMPORT_INTENT = re.compile(
+    r"\b(?:import(?:s|ed)?|uses?\s+module|depends?\s+on|dependency)\b",
+    re.I,
+)
+
 _FN_SEARCH_ALIASES: dict[str, str] = {
     "login": "sign-in, authentication, credentials, password",
     "validate_jwt": "JWT, token validation, bearer authentication",
+    "__entry_point__": "entry point, main, startup, __main__, run script",
 }
 
 
@@ -60,6 +72,12 @@ def enrich_search_query(query: str) -> str:
             hints.extend(["login", "authenticate", "auth"])
         if re.search(r"jwt|token|bearer", lower):
             hints.extend(["validate_jwt", "jwt", "token"])
+
+    if _ENTRY_POINT_INTENT.search(text):
+        hints.extend(["entry point", "__entry_point__", "main", "__main__", "startup"])
+
+    if _IMPORT_INTENT.search(text):
+        hints.extend(["import", "imports", "dependency"])
 
     if not hints:
         return text
@@ -98,6 +116,23 @@ def _first_docstring_line(docstring: str | None) -> str:
     return first_docstring_line(docstring) or ""
 
 
+def build_entry_point_summary(file_path: str, entry_point: dict[str, Any]) -> str:
+    """Deterministic summary for a module ``if __name__ == '__main__'`` block."""
+    file_name = Path(file_path).name
+    calls = [str(call) for call in (entry_point.get("calls") or []) if call]
+    lead = calls[0] if calls else "top-level statements"
+    return (
+        f"Entry point {file_name}: script starts at line {entry_point['line_start']} "
+        f"via if __name__ == '__main__', first calls include {lead}"
+    )
+
+
+def build_import_summary(file_path: str, module_name: str) -> str:
+    """Deterministic summary for a file importing a module."""
+    file_name = Path(file_path).name
+    return f"{file_name} imports module {module_name}"
+
+
 def build_sparse_index_text(
     function_name: str,
     summary: str,
@@ -107,6 +142,8 @@ def build_sparse_index_text(
     calls: list[str] | None = None,
     parameters: list[dict[str, str | None]] | None = None,
     return_type: str | None = None,
+    record_type: str = "function",
+    import_module: str | None = None,
 ) -> str:
     """Text indexed for BM25 — names, path, summary, and AST hints."""
     parts: list[str] = [function_name, _expand_identifier(function_name), summary]
@@ -114,6 +151,11 @@ def build_sparse_index_text(
     if file_path:
         path = Path(file_path)
         parts.extend([path.name, path.stem])
+
+    if record_type == "entry_point":
+        parts.extend(["entry point", "entrypoint", "main", "__main__", "startup", "run"])
+    elif record_type == "import" and import_module:
+        parts.extend(["import", "imports", "dependency", import_module, _expand_identifier(import_module)])
 
     doc_line = _first_docstring_line(docstring)
     if doc_line and doc_line not in summary:
@@ -138,13 +180,24 @@ def build_rerank_passage(candidate: dict[str, Any]) -> str:
     """Structured passage for cross-encoder reranking."""
     lines: list[str] = []
 
+    record_type = str(candidate.get("record_type") or "function").strip()
+    if record_type == "entry_point":
+        lines.append("Kind: entry point")
+    elif record_type == "import":
+        lines.append("Kind: import")
+
     function_name = str(candidate.get("function_name") or "").strip()
     if function_name:
-        lines.append(f"Function: {function_name}")
+        label = "Symbol" if record_type != "function" else "Function"
+        lines.append(f"{label}: {function_name}")
         short_name = function_name.rsplit(".", 1)[-1]
         aliases = _FN_SEARCH_ALIASES.get(short_name)
         if aliases:
             lines.append(f"Keywords: {aliases}")
+
+    import_module = candidate.get("import_module")
+    if import_module:
+        lines.append(f"Module: {import_module}")
 
     file_path = str(candidate.get("file_path") or "").strip()
     if file_path:
