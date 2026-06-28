@@ -77,7 +77,7 @@ class _AskScreenState extends State<AskScreen> {
         TextField(
           controller: _questionController,
           decoration: const InputDecoration(
-            labelText: 'Question',
+            labelText: 'Type your question here...',
             border: OutlineInputBorder(),
           ),
           maxLines: 4,
@@ -87,7 +87,7 @@ class _AskScreenState extends State<AskScreen> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Prefer LLM'),
-          subtitle: const Text('Force Claude/Cursor when configured'),
+          subtitle: const Text('Force Cursor LLM when configured'),
           value: _preferLlm,
           onChanged: _loading ? null : (v) => setState(() => _preferLlm = v),
         ),

@@ -8,9 +8,7 @@ Current AI coding assistants often send large portions of repositories to LLMs e
 
 - "What does this function do?"
 - "Where is this API used?"
-- "Explain the authentication flow"
 - "Which modules depend on this service?"
-- "Where is JWT validation implemented?"
 
 This repeatedly consumes large amounts of tokens for information that already exists in the codebase.
 
@@ -29,36 +27,50 @@ Run the API locally against Docker-backed services, then use the Flutter app (or
 - **Flutter 3.3+** (optional, for the UI)
 - ~2 GB free disk for embedding/rerank models on first ingest
 
-### 1. Start infrastructure
+### Start the app
 
-From the `repo-intelligence` directory:
-
-```bash
-docker compose up -d
-```
-
-This starts:
-
-| Service   | Purpose              | Port(s)      |
-|-----------|----------------------|--------------|
-| Postgres  | Index run metadata   | `5432`       |
-| Neo4j     | Call/import graphs   | `7474`, `7687` |
-| Qdrant    | Vector search        | `6333`, `6334` |
-| Redis     | Search/ask cache     | `6379`       |
-
-Wait until containers are healthy:
+From the `repo-intelligence` directory.
 
 ```bash
-docker compose ps
-```
-
-### 2. Configure environment
-
-```bash
+# First-time setup
 cp .env.example .env
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
 ```
 
-Defaults match `docker-compose.yml`. Adjust only if you changed ports or credentials.
+```bash
+# Terminal 1 — each session (services + API)
+docker compose up -d
+source .venv/bin/activate
+uvicorn backend.main:app --reload --host 0.0.0.0 --port 8002
+```
+
+```bash
+# Terminal 2 — Flutter UI (optional)
+cd flutter_app
+flutter pub get
+flutter run
+```
+
+```bash
+# Stop infrastructure
+docker compose down
+```
+
+`docker compose up -d` starts Postgres (`5432`), Neo4j (`7474`, `7687`), Qdrant (`6333`, `6334`), and Redis (`6379`). Wait until containers are healthy: `docker compose ps`.
+
+| URL | Purpose |
+|-----|---------|
+| [http://localhost:8002/](http://localhost:8002/) | API root |
+| [http://localhost:8002/docs](http://localhost:8002/docs) | OpenAPI / try endpoints |
+| [http://localhost:8002/api/v1/health](http://localhost:8002/api/v1/health) | Health check |
+
+**Flutter:** On **Connect**, set API base URL to `http://localhost:8002` and repo path to `sample_repo` (or an absolute path). Use **Index → Run ingest**, then **Ask**. On Android emulators use `http://10.0.2.2:8002` instead of `localhost`.
+
+### Configuration
+
+`.env` defaults match `docker-compose.yml`. Adjust only if you changed ports or credentials.
 
 **Optional — LLM-backed answers and summaries**
 
@@ -72,46 +84,7 @@ Retrieval-only answers work without any API keys; LLM keys are only needed when 
 
 Set `NEO4J_ENABLED=false`, `DATABASE_ENABLED=false`, or `REDIS_ENABLED=false` to run without those services (tests use this pattern).
 
-### 3. Install Python dependencies
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-```
-
-### 4. Run the API
-
-```bash
-uvicorn backend.main:app --reload --host 0.0.0.0 --port 8002
-```
-
-- API root: [http://localhost:8002/](http://localhost:8002/)
-- OpenAPI docs: [http://localhost:8002/docs](http://localhost:8002/docs)
-- Health: [http://localhost:8002/api/v1/health](http://localhost:8002/api/v1/health)
-
-Port `8002` matches the Flutter app default.
-
-### 5. Run the Flutter UI
-
-In a second terminal:
-
-```bash
-cd flutter_app
-flutter pub get
-flutter run
-```
-
-On the **Connect** screen:
-
-- **API base URL:** `http://localhost:8002` (macOS/Linux/desktop)
-- **Repository path:** `sample_repo` (relative to the project root) or an absolute path such as `/path/to/your/repo`
-
-Then use **Index → Run ingest**, switch to **Ask**, and submit a question.
-
-**Mobile emulators:** `localhost` on the host is not reachable from an Android emulator — use `http://10.0.2.2:8002` instead. For iOS Simulator, `http://localhost:8002` usually works when the API binds to `0.0.0.0`.
-
-### 6. Try it from the terminal
+### Try from the terminal
 
 Ingest the bundled sample repo (parse, embed, and build the graph in one step):
 
@@ -324,22 +297,18 @@ Avoid LLM calls for:
 
 - Tree-sitter (`TreeSitterParser`) — function/class/import extraction
 
-### Graph storage
+### Graph
 
-- Neo4j — dependency graphs from `POST /api/v1/graph/build` (`NEO4J_ENABLED=false` uses in-memory store for tests)
+- Neo4j — call/import graphs via `POST /api/v1/graph/build` (`NEO4J_ENABLED=false` uses in-memory store for tests)
 
 ### Embeddings
 
 - Sentence Transformers
 - BGE models
 
-### Vector Database
+### Vector database
 
 - Qdrant
-
-### Graph Database
-
-- Neo4j (function call + import graphs; vectors remain in Qdrant)
 
 ### Storage
 
